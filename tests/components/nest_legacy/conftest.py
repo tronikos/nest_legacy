@@ -28,6 +28,7 @@ from .const import THERMOSTAT_KEY, hot_water_traits, protobuf_updates
 from pytest_homeassistant.common import MockConfigEntry
 
 USER_ID = "1234567890"
+EMAIL = "test@example.com"
 
 
 @pytest.fixture(autouse=True)
@@ -37,9 +38,6 @@ def prevent_ffmpeg_subprocess() -> Generator[None]:
         "homeassistant.components.ffmpeg.FFVersion.get_version", return_value="6.0"
     ):
         yield
-
-
-EMAIL = "test@example.com"
 
 
 @pytest.fixture

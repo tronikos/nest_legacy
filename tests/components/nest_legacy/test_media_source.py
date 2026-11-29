@@ -591,6 +591,9 @@ def test_temporary_file_removed_when_writing_fails(tmp_path: Path) -> None:
     """A temporary file that was created but not written is not left behind."""
     path = tmp_path / "preview.mp4"
     fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    failing_file = MagicMock()
+    failing_file.__enter__.return_value.write.side_effect = OSError("disk full")
+    failing_file.__exit__.side_effect = lambda *_args: os.close(fd)
 
     with (
         patch(
@@ -599,13 +602,12 @@ def test_temporary_file_removed_when_writing_fails(tmp_path: Path) -> None:
         ),
         patch(
             "custom_components.nest_legacy.media_source.os.fdopen",
-            side_effect=OSError("disk full"),
+            return_value=failing_file,
         ),
         pytest.raises(OSError, match="disk full"),
     ):
         media_source_module._write_temp_mp4(b"segment")
 
-    os.close(fd)
     assert not path.exists()
 
 
