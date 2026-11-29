@@ -12,6 +12,7 @@ protobuf>=6.31.1
 
 # Requirements of the Home Assistant integrations this one depends on
 PyTurboJPEG==2.6.1
+ha-ffmpeg==3.2.2
 
 # Linting, matching .pre-commit-config.yaml
 mypy==2.4.1

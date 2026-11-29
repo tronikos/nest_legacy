@@ -2,10 +2,14 @@
 
 import dataclasses
 from http import HTTPStatus
+import os
+from pathlib import Path
+import shlex
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from aiohttp import ClientError
+from custom_components.nest_legacy import media_source as media_source_module
 from custom_components.nest_legacy.const import DOMAIN
 from custom_components.nest_legacy.pynest.exceptions import (
     NotAuthenticatedException,
@@ -339,14 +343,19 @@ async def test_media_source_handles_client_errors_and_malformed_paths(
     assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
 
 
-async def test_protobuf_camera_events_have_no_thumbnail(
+def _make_protobuf(entry: MockConfigEntry) -> None:
+    """Turn the test camera into a Protobuf-only camera."""
+    data = entry.runtime_data.data
+    data[CAMERA_SERIAL] = dataclasses.replace(data[CAMERA_SERIAL], is_protobuf=True)
+
+
+async def test_protobuf_camera_events_have_thumbnails(
     hass: HomeAssistant,
     init_integration: MockConfigEntry,
     camera_events: list[dict[str, Any]],
 ) -> None:
-    """Protobuf camera events have no snapshot, so no thumbnail URL is given."""
-    data = init_integration.runtime_data.data
-    data[CAMERA_SERIAL] = dataclasses.replace(data[CAMERA_SERIAL], is_protobuf=True)
+    """Protobuf camera events get a thumbnail URL, served from the preview."""
+    _make_protobuf(init_integration)
 
     browse = await async_browse_media(
         hass,
@@ -355,7 +364,114 @@ async def test_protobuf_camera_events_have_no_thumbnail(
 
     playable = [child for child in browse.children if child.can_play]
     assert playable
-    assert all(child.thumbnail is None for child in playable)
+    assert all(child.thumbnail.endswith("/thumbnail") for child in playable)
+
+
+def _thumbnail_url(entry: MockConfigEntry) -> str:
+    """Return the thumbnail URL of event-1."""
+    return (
+        f"/api/nest_legacy/event_media/{entry.entry_id}/{CAMERA_SERIAL}"
+        "/event-1/thumbnail"
+    )
+
+
+@pytest.mark.usefixtures("media_views")
+async def test_protobuf_thumbnail_is_the_first_frame(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+) -> None:
+    """The thumbnail is decoded from the preview once, then kept."""
+    _make_protobuf(init_integration)
+    mock_nest_client.async_get_camera_event_preview = AsyncMock(return_value=b"segment")
+    client = await hass_client()
+    paths: list[str] = []
+
+    async def _get_image(
+        _hass: HomeAssistant, input_source: str, **kwargs: Any
+    ) -> bytes:
+        option, path = shlex.split(input_source)
+        assert option == "-i"
+        paths.append(path)
+        assert await hass.async_add_executor_job(Path(path).read_bytes) == b"segment"
+        assert kwargs == {"extra_cmd": "-vf scale=320:-2"}
+        return b"jpeg"
+
+    with patch(
+        "custom_components.nest_legacy.media_source.async_get_image",
+        side_effect=_get_image,
+    ) as get_image:
+        first = await client.get(_thumbnail_url(init_integration))
+        second = await client.get(_thumbnail_url(init_integration))
+
+    for response in (first, second):
+        assert response.status == HTTPStatus.OK
+        assert response.content_type == "image/jpeg"
+        assert await response.read() == b"jpeg"
+    mock_nest_client.async_get_camera_event_preview.assert_awaited_once_with(
+        init_integration.runtime_data.data[CAMERA_SERIAL], "event-1", 320
+    )
+    get_image.assert_called_once()
+    assert paths[0].endswith(".mp4")
+    assert not os.path.exists(paths[0])
+
+
+@pytest.mark.usefixtures("media_views")
+@pytest.mark.parametrize(
+    "preview",
+    [AsyncMock(return_value=None), AsyncMock(side_effect=ClientError("boom"))],
+)
+async def test_protobuf_thumbnail_not_found(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+    preview: AsyncMock,
+) -> None:
+    """An event without a usable recording has no thumbnail, and no error."""
+    _make_protobuf(init_integration)
+    mock_nest_client.async_get_camera_event_preview = preview
+    client = await hass_client()
+
+    with patch(
+        "custom_components.nest_legacy.media_source.async_get_image"
+    ) as get_image:
+        response = await client.get(_thumbnail_url(init_integration))
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    get_image.assert_not_called()
+
+
+@pytest.mark.usefixtures("media_views")
+async def test_protobuf_thumbnail_reauthenticates_once(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+) -> None:
+    """A token rejected for the preview is renewed and the preview retried."""
+    _make_protobuf(init_integration)
+    mock_nest_client.async_get_camera_event_preview = AsyncMock(
+        side_effect=[NotAuthenticatedException("401"), b"segment"]
+    )
+    mock_nest_client.google_access_token = "stale-token"
+    client = await hass_client()
+    coordinator = init_integration.runtime_data
+
+    with (
+        patch.object(
+            coordinator, "async_reauthenticate", AsyncMock()
+        ) as reauthenticate,
+        patch(
+            "custom_components.nest_legacy.media_source.async_get_image",
+            AsyncMock(return_value=b"jpeg"),
+        ),
+    ):
+        response = await client.get(_thumbnail_url(init_integration))
+
+    assert response.status == HTTPStatus.OK
+    reauthenticate.assert_awaited_once_with(force=True, rejected_token="stale-token")
 
 
 def _rejected_stream() -> MagicMock:
@@ -417,3 +533,111 @@ async def test_clip_view_gives_up_after_one_reauthentication(
 
     assert response.status == HTTPStatus.INTERNAL_SERVER_ERROR
     reauthenticate.assert_awaited_once_with(force=True)
+
+
+@pytest.mark.usefixtures("media_views")
+@pytest.mark.parametrize("image", [b"", None])
+async def test_protobuf_thumbnail_without_a_frame(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+    image: bytes | None,
+) -> None:
+    """No frame from ffmpeg gives not found, and is tried again next time."""
+    _make_protobuf(init_integration)
+    mock_nest_client.async_get_camera_event_preview = AsyncMock(return_value=b"segment")
+    client = await hass_client()
+
+    with patch(
+        "custom_components.nest_legacy.media_source.async_get_image",
+        AsyncMock(return_value=image),
+    ) as get_image:
+        first = await client.get(_thumbnail_url(init_integration))
+        second = await client.get(_thumbnail_url(init_integration))
+
+    assert first.status == second.status == HTTPStatus.NOT_FOUND
+    assert get_image.await_count == 2
+
+
+@pytest.mark.usefixtures("media_views")
+async def test_protobuf_thumbnail_temporary_file_fails(
+    hass: HomeAssistant,
+    hass_client: ClientSessionGenerator,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+) -> None:
+    """A temporary file that cannot be written gives not found, not an error."""
+    _make_protobuf(init_integration)
+    mock_nest_client.async_get_camera_event_preview = AsyncMock(return_value=b"segment")
+    client = await hass_client()
+
+    with (
+        patch(
+            "custom_components.nest_legacy.media_source.tempfile.mkstemp",
+            side_effect=OSError("disk full"),
+        ),
+        patch(
+            "custom_components.nest_legacy.media_source.async_get_image"
+        ) as get_image,
+    ):
+        response = await client.get(_thumbnail_url(init_integration))
+
+    assert response.status == HTTPStatus.NOT_FOUND
+    get_image.assert_not_called()
+
+
+def test_temporary_file_removed_when_writing_fails(tmp_path: Path) -> None:
+    """A temporary file that was created but not written is not left behind."""
+    path = tmp_path / "preview.mp4"
+    fd = os.open(path, os.O_CREAT | os.O_RDWR)
+    failing_file = MagicMock()
+    failing_file.__enter__.return_value.write.side_effect = OSError("disk full")
+    failing_file.__exit__.side_effect = lambda *_args: os.close(fd)
+
+    with (
+        patch(
+            "custom_components.nest_legacy.media_source.tempfile.mkstemp",
+            return_value=(fd, str(path)),
+        ),
+        patch(
+            "custom_components.nest_legacy.media_source.os.fdopen",
+            return_value=failing_file,
+        ),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        media_source_module._write_temp_mp4(b"segment")
+
+    assert not path.exists()
+
+
+def test_removing_a_file_in_use_is_not_an_error(tmp_path: Path) -> None:
+    """A file ffmpeg still holds, or that is gone already, is left alone."""
+    media_source_module._remove_file(str(tmp_path / "gone.mp4"))
+    with patch(
+        "custom_components.nest_legacy.media_source.os.unlink",
+        side_effect=PermissionError("in use"),
+    ):
+        media_source_module._remove_file(str(tmp_path / "in-use.mp4"))
+
+
+@pytest.mark.parametrize(("current", "renews"), [("stale-token", True), ("new", False)])
+async def test_rejected_token_is_renewed_once(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+    current: str,
+    renews: bool,
+) -> None:
+    """A token another request renewed meanwhile is not renewed again."""
+    mock_nest_client.google_access_token = current
+    mock_nest_client.async_authenticate_with_google_credentials.reset_mock()
+
+    await init_integration.runtime_data.async_reauthenticate(
+        force=True, rejected_token="stale-token"
+    )
+
+    assert (
+        mock_nest_client.async_authenticate_with_google_credentials.await_count
+        == int(renews)
+    )

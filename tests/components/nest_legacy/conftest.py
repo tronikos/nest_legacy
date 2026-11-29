@@ -31,6 +31,15 @@ USER_ID = "1234567890"
 EMAIL = "test@example.com"
 
 
+@pytest.fixture(autouse=True)
+def prevent_ffmpeg_subprocess() -> Generator[None]:
+    """Keep the ffmpeg integration, a dependency, from running ffmpeg."""
+    with patch(
+        "homeassistant.components.ffmpeg.FFVersion.get_version", return_value="6.0"
+    ):
+        yield
+
+
 @pytest.fixture
 def nest_session() -> NestSession:
     """Return a Nest session that is not close to expiring."""
