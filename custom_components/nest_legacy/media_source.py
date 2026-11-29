@@ -2,14 +2,17 @@
 
 import asyncio
 from collections import OrderedDict, defaultdict
+import contextlib
 import datetime as dt
 import logging
 import os
+import shlex
 import tempfile
 from typing import cast, override
 
 from aiohttp import ClientError, web
 
+from homeassistant.components.ffmpeg import async_get_image
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_player import BrowseError, MediaClass
 from homeassistant.components.media_source import (
@@ -22,7 +25,6 @@ from homeassistant.components.media_source import (
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
@@ -176,7 +178,7 @@ class NestEventThumbnailView(NestEventMediaView):
         coordinator = entry.runtime_data
         if device.is_protobuf:
             image = await self._async_protobuf_thumbnail(coordinator, device, event_id)
-            if image is None:
+            if not image:
                 raise web.HTTPNotFound
             return web.Response(body=image, content_type="image/jpeg")
         try:
@@ -204,32 +206,34 @@ class NestEventThumbnailView(NestEventMediaView):
             return image
         async with self._preview_slots:
             if (image := self._previews.get(key)) is not None:
+                self._previews.move_to_end(key)
                 return image
             try:
                 if coordinator.client.is_expired():
                     await coordinator.async_reauthenticate()
+                token = coordinator.client.google_access_token
                 try:
                     segment = await coordinator.client.async_get_camera_event_preview(
-                        device, event_id
+                        device, event_id, _PREVIEW_WIDTH
                     )
                 except NotAuthenticatedException:
-                    await coordinator.async_reauthenticate(force=True)
-                    segment = await coordinator.client.async_get_camera_event_preview(
-                        device, event_id
+                    # The thumbnails of a page are refused together; the
+                    # token is renewed for the first only.
+                    await coordinator.async_reauthenticate(
+                        force=True, rejected_token=token
                     )
-            except (
-                ClientError,
-                TimeoutError,
-                PynestException,
-                HomeAssistantError,
-            ) as err:
-                # A missing thumbnail is not worth an error per event.
-                _LOGGER.debug("Error fetching event preview: %r", err)
+                    segment = await coordinator.client.async_get_camera_event_preview(
+                        device, event_id, _PREVIEW_WIDTH
+                    )
+                image = await self._async_first_frame(segment) if segment else None
+            except (ClientError, OSError, PynestException, HomeAssistantError) as err:
+                # A missing thumbnail is not worth an error per event. OSError
+                # includes TimeoutError and the temporary file failing.
+                _LOGGER.debug("Error making event thumbnail: %r", err)
                 return None
-            if not segment:
+            if not image:
+                # ffmpeg gives b"" when it cannot decode a frame.
                 return None
-            image = await self._async_first_frame(segment)
-        if image:
             self._previews[key] = image
             while len(self._previews) > _PREVIEW_CACHE_SIZE:
                 self._previews.popitem(last=False)
@@ -239,37 +243,37 @@ class NestEventThumbnailView(NestEventMediaView):
         """Decode the first video frame of an MP4 segment to a JPEG."""
         path = await self.hass.async_add_executor_job(_write_temp_mp4, segment)
         try:
-            return await _async_ffmpeg_image(
-                self.hass, path, f"-vf scale={_PREVIEW_WIDTH}:-2"
+            # ha-ffmpeg splits the input with shlex, so the path is quoted in
+            # case the temporary directory has spaces in it.
+            return await async_get_image(
+                self.hass,
+                f"-i {shlex.quote(path)}",
+                extra_cmd=f"-vf scale={_PREVIEW_WIDTH}:-2",
             )
         finally:
-            await self.hass.async_add_executor_job(os.unlink, path)
-
-
-async def _async_ffmpeg_image(
-    hass: HomeAssistant, path: str, extra_cmd: str
-) -> bytes | None:
-    """Take one frame with the ffmpeg integration, set up when first needed.
-
-    ffmpeg is only used for these thumbnails, so it is not a hard dependency:
-    without it the integration still loads and the events have no thumbnail.
-    """
-    if "ffmpeg" not in hass.config.components and not await async_setup_component(
-        hass, "ffmpeg", {}
-    ):
-        return None
-    # Imported here: the ffmpeg integration needs ha-ffmpeg, which is only
-    # installed once the integration has been set up.
-    from homeassistant.components.ffmpeg import async_get_image  # noqa: PLC0415
-
-    return await async_get_image(hass, path, extra_cmd=extra_cmd)
+            await self.hass.async_add_executor_job(_remove_file, path)
 
 
 def _write_temp_mp4(data: bytes) -> str:
     """Write data to a temporary MP4 file for ffmpeg and return its path."""
-    with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as file:
-        file.write(data)
-    return file.name
+    fd, path = tempfile.mkstemp(suffix=".mp4")
+    try:
+        with os.fdopen(fd, "wb") as file:
+            file.write(data)
+    except BaseException:
+        _remove_file(path)
+        raise
+    return path
+
+
+def _remove_file(path: str) -> None:
+    """Remove a temporary file, if it can be.
+
+    ffmpeg can still hold the file when a thumbnail request was cancelled,
+    since the ffmpeg integration shields the decode from cancellation.
+    """
+    with contextlib.suppress(OSError):
+        os.unlink(path)
 
 
 class NestMediaSource(MediaSource):

@@ -28,6 +28,17 @@ from .const import THERMOSTAT_KEY, hot_water_traits, protobuf_updates
 from pytest_homeassistant.common import MockConfigEntry
 
 USER_ID = "1234567890"
+
+
+@pytest.fixture(autouse=True)
+def prevent_ffmpeg_subprocess() -> Generator[None]:
+    """Keep the ffmpeg integration, a dependency, from running ffmpeg."""
+    with patch(
+        "homeassistant.components.ffmpeg.FFVersion.get_version", return_value="6.0"
+    ):
+        yield
+
+
 EMAIL = "test@example.com"
 
 

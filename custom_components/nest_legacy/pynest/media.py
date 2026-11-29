@@ -79,6 +79,21 @@ def _width(representation: ET.Element) -> int:
     return _int_attribute(representation, "width")
 
 
+def _preview_rank(min_width: int) -> Callable[[ET.Element], int]:
+    """Rank video for a thumbnail: the narrowest at least min_width wide.
+
+    Narrower representations rank below every one that is wide enough, the
+    widest of them first, so a manifest without a wide enough one still gives
+    its widest.
+    """
+
+    def rank(representation: ET.Element) -> int:
+        width = _width(representation)
+        return (1 << 32) - width if width >= min_width else width
+
+    return rank
+
+
 def _bandwidth(representation: ET.Element) -> int:
     """Return the bandwidth of a representation, or 0 if it has none."""
     return _int_attribute(representation, "bandwidth")
@@ -114,6 +129,7 @@ def select_event_clip_streams(
     event_start: float,
     event_end: float,
     base_url: str = CAMERA_FRONTEND_URL,
+    preview_width: int | None = None,
 ) -> EventClipStreams:
     """Pick the segments of the recording period that holds an event.
 
@@ -124,7 +140,8 @@ def select_event_clip_streams(
     of each stream are fragmented MP4 that play when joined in order. Relative
     URLs are resolved against base_url, and segments that are not on the
     camera frontend are not returned, since the Google access token is sent
-    along with them.
+    along with them. With preview_width, the video is the narrowest
+    representation at least that wide instead, for a thumbnail.
     """
     try:
         # The manifest comes from Google over an authenticated HTTPS request,
@@ -137,6 +154,7 @@ def select_event_clip_streams(
     for element in root.iter():
         element.tag = element.tag.rpartition("}")[2]
 
+    video_rank = _width if preview_width is None else _preview_rank(preview_width)
     best = EventClipStreams([], [])
     best_overlap = -1.0
     for period in root.iter("Period"):
@@ -157,7 +175,7 @@ def select_event_clip_streams(
         if overlap <= best_overlap:
             continue
 
-        video = _best_representation_urls(period, "video", _width, base_url)
+        video = _best_representation_urls(period, "video", video_rank, base_url)
         if video:
             audio = _best_representation_urls(period, "audio", _bandwidth, base_url)
             best = EventClipStreams(video, audio)
@@ -306,6 +324,31 @@ def _child(data: bytes | bytearray, box: _Box, *path: bytes) -> _Box:
     return box
 
 
+def _field(box: _Box, offset: int, size: int = 4) -> int:
+    """Return where a field of a box is; raise ValueError if the box is short.
+
+    Reads and writes go through the whole buffer, so a field that runs past
+    the end of its box would otherwise touch the box after it.
+    """
+    start = box.payload + offset
+    if start + size > box.end:
+        raise ValueError(f"truncated {box.type!r}")
+    return start
+
+
+def _version(data: bytes | bytearray, box: _Box) -> int:
+    """Return the version of a full box; raise ValueError if it is unknown."""
+    version = data[_field(box, 0, 4)]
+    if version not in (0, 1):
+        raise ValueError(f"unknown {box.type!r} version")
+    return version
+
+
+def _full_box_field(data: bytes | bytearray, box: _Box, v0: int, v1: int) -> int:
+    """Return where a 32-bit field of a full box is, by the box's version."""
+    return _field(box, v1 if _version(data, box) == 1 else v0)
+
+
 def _u32(data: bytes | bytearray, offset: int) -> int:
     """Read a big-endian 32-bit integer."""
     return int.from_bytes(data[offset : offset + 4], "big")
@@ -316,15 +359,15 @@ def _set_u32(data: bytearray, offset: int, value: int) -> None:
     data[offset : offset + 4] = value.to_bytes(4, "big")
 
 
-def _full_box_field(data: bytes | bytearray, box: _Box, v0: int, v1: int) -> int:
-    """Return the offset of a field in a full box, by the box's version."""
-    return box.payload + (v1 if data[box.payload] == 1 else v0)
-
-
 class _Fragment(NamedTuple):
-    """One movie fragment: any boxes before its moof, the moof and its mdat."""
+    """One movie fragment: any boxes before its moof, the moof and its mdat.
 
-    data: bytearray
+    The fragment is data[start:end] of its track; the offsets of the fields
+    muxing rewrites are relative to start.
+    """
+
+    start: int
+    end: int
     time: float
     track_id_offset: int
     sequence_offset: int
@@ -333,11 +376,16 @@ class _Fragment(NamedTuple):
 class _FragmentedTrack(NamedTuple):
     """A single-track fragmented MP4, split into the parts muxing needs."""
 
+    data: bytes | bytearray
     ftyp: bytes
     moov: bytearray
     trak: _Box
     trex: _Box
     track_id: int
+    # Offsets into moov of the fields muxing rewrites.
+    tkhd_track_id: int
+    trex_track_id: int
+    next_track_id: int
     fragments: list[_Fragment]
 
 
@@ -346,59 +394,88 @@ def _parse_fragmented_track(data: bytes | bytearray) -> _FragmentedTrack:
     ftyp = b""
     moov: bytearray | None = None
     trak = trex = None
-    track_id = timescale = 0
+    track_id = timescale = tkhd_track_id = trex_track_id = next_track_id = 0
     fragments: list[_Fragment] = []
-    pending = bytearray()
+    # Where the boxes waiting for the next moof start, if there are any.
+    pending: int | None = None
+    needs_mdat = False
     for box in _boxes(data):
-        raw = data[box.start : box.end]
         if box.type == b"ftyp" and moov is None:
-            ftyp = bytes(raw)
+            ftyp = bytes(data[box.start : box.end])
         elif box.type == b"moov" and moov is None:
-            moov = bytearray(raw)
+            moov = bytearray(data[box.start : box.end])
             root = _Box(b"moov", 0, len(moov), box.header)
+            mvhd = _child(moov, root, b"mvhd")
+            next_track_id = _full_box_field(moov, mvhd, 96, 108)
             trak = _child(moov, root, b"trak")
             trex = _child(moov, root, b"mvex", b"trex")
             tkhd = _child(moov, trak, b"tkhd")
-            track_id = _u32(moov, _full_box_field(moov, tkhd, 12, 20))
+            tkhd_track_id = _full_box_field(moov, tkhd, 12, 20)
+            track_id = _u32(moov, tkhd_track_id)
             mdhd = _child(moov, trak, b"mdia", b"mdhd")
             timescale = _u32(moov, _full_box_field(moov, mdhd, 12, 20))
-            if not timescale or _u32(moov, trex.payload + 4) != track_id:
+            trex_track_id = _field(trex, 4)
+            # Track IDs start at 1, and muxing needs the next two free.
+            if not 0 < track_id < 0xFFFFFFFE:
+                raise ValueError("bad track ID")
+            if not timescale or _u32(moov, trex_track_id) != track_id:
                 raise ValueError("inconsistent track")
         elif box.type == b"moof" and moov is not None:
-            fragment = pending + raw
-            moof = _Box(b"moof", len(pending), len(fragment), box.header)
-            mfhd = _child(fragment, moof, b"mfhd")
-            tfhd = _child(fragment, moof, b"traf", b"tfhd")
-            tfdt = _child(fragment, moof, b"traf", b"tfdt")
-            if fragment[tfhd.payload + 3] & 0x01:
+            if needs_mdat:
+                raise ValueError("fragment without mdat")
+            mfhd = _child(data, box, b"mfhd")
+            tfhd = _child(data, box, b"traf", b"tfhd")
+            tfdt = _child(data, box, b"traf", b"tfdt")
+            if data[_field(tfhd, 3, 1)] & 0x01:
                 # base-data-offset-present: sample data is addressed from the
                 # start of the file, so the fragment cannot be moved.
                 raise ValueError("absolute data offsets")
-            if _u32(fragment, tfhd.payload + 4) != track_id:
+            tfhd_track_id = _field(tfhd, 4)
+            if _u32(data, tfhd_track_id) != track_id:
                 raise ValueError("fragment of another track")
-            size = 8 if fragment[tfdt.payload] == 1 else 4
-            decode_time = int.from_bytes(
-                fragment[tfdt.payload + 4 : tfdt.payload + 4 + size], "big"
-            )
+            size = 8 if _version(data, tfdt) == 1 else 4
+            at = _field(tfdt, 4, size)
+            decode_time = int.from_bytes(data[at : at + size], "big")
+            start = box.start if pending is None else pending
             fragments.append(
                 _Fragment(
-                    fragment,
+                    start,
+                    box.end,
                     decode_time / timescale,
-                    tfhd.payload + 4,
-                    mfhd.payload + 4,
+                    tfhd_track_id - start,
+                    _field(mfhd, 4) - start,
                 )
             )
-            pending = bytearray()
-        elif box.type == b"mdat" and fragments and not pending:
-            fragments[-1].data.extend(raw)
+            pending = None
+            needs_mdat = True
+        elif box.type == b"mdat" and fragments and pending is None:
+            # The mdat directly follows its moof (or the mdat before it).
+            fragments[-1] = fragments[-1]._replace(end=box.end)
+            needs_mdat = False
         elif moov is not None and box.type not in (b"ftyp", b"moov", b"mdat"):
             # Event messages and the like travel with the next fragment.
-            pending.extend(raw)
+            if needs_mdat:
+                raise ValueError("fragment without mdat")
+            if pending is None:
+                pending = box.start
         else:
             raise ValueError(f"unexpected {box.type!r}")
+    if needs_mdat:
+        raise ValueError("fragment without mdat")
     if moov is None or trak is None or trex is None or not fragments:
         raise ValueError("no fragments")
-    return _FragmentedTrack(ftyp, moov, trak, trex, track_id, fragments)
+    return _FragmentedTrack(
+        data,
+        ftyp,
+        moov,
+        trak,
+        trex,
+        track_id,
+        tkhd_track_id,
+        trex_track_id,
+        next_track_id,
+        fragments,
+    )
 
 
 def _box_bytes(box_type: bytes, payload: bytes | bytearray) -> bytes:
@@ -419,27 +496,27 @@ def mux_fragmented_mp4(
     the caller can serve the video alone.
     """
     try:
-        v = _parse_fragmented_track(video)
-        a = _parse_fragmented_track(audio)
+        return _mux(_parse_fragmented_track(video), _parse_fragmented_track(audio))
     except (ValueError, IndexError) as err:
         _LOGGER.debug("Not adding the audio track to the event clip: %s", err)
         return None
 
+
+def _mux(v: _FragmentedTrack, a: _FragmentedTrack) -> bytearray:
+    """Mux two parsed tracks; the fragments are copied once, into the result."""
     audio_id = v.track_id + 1
     a_trak = bytearray(a.moov[a.trak.start : a.trak.end])
-    tkhd = _child(a_trak, _Box(b"trak", 0, len(a_trak), a.trak.header), b"tkhd")
-    _set_u32(a_trak, _full_box_field(a_trak, tkhd, 12, 20), audio_id)
+    _set_u32(a_trak, a.tkhd_track_id - a.trak.start, audio_id)
     a_trex = bytearray(a.moov[a.trex.start : a.trex.end])
-    _set_u32(a_trex, a.trex.header + 4, audio_id)
+    _set_u32(a_trex, a.trex_track_id - a.trex.start, audio_id)
 
     root = _boxes(v.moov)[0]
     payload = bytearray()
     for box in _boxes(v.moov, root.payload, root.end):
         raw = v.moov[box.start : box.end]
         if box.type == b"mvhd":
-            mvhd = bytearray(raw)
-            _set_u32(mvhd, len(mvhd) - 4, audio_id + 1)  # next_track_ID
-            payload += mvhd
+            _set_u32(raw, v.next_track_id - box.start, audio_id + 1)
+            payload += raw
         elif box.type == b"trak":
             payload += raw + a_trak
         elif box.type == b"mvex":
@@ -447,17 +524,20 @@ def mux_fragmented_mp4(
         else:
             payload += raw
 
-    for fragment in a.fragments:
-        _set_u32(fragment.data, fragment.track_id_offset, audio_id)
-    fragments = sorted(
-        [(f, 0) for f in v.fragments] + [(f, 1) for f in a.fragments],
-        key=lambda item: (item[0].time, item[1]),
+    order = sorted(
+        [(f.time, 0, f) for f in v.fragments] + [(f.time, 1, f) for f in a.fragments],
+        key=lambda item: item[:2],
     )
     muxed = bytearray(v.ftyp)
     muxed += _box_bytes(b"moov", payload)
-    for sequence, (fragment, _) in enumerate(fragments, start=1):
-        _set_u32(fragment.data, fragment.sequence_offset, sequence)
-        muxed += fragment.data
+    for sequence, (_, is_audio, fragment) in enumerate(order, start=1):
+        base = len(muxed)
+        muxed += memoryview(a.data if is_audio else v.data)[
+            fragment.start : fragment.end
+        ]
+        _set_u32(muxed, base + fragment.sequence_offset, sequence)
+        if is_audio:
+            _set_u32(muxed, base + fragment.track_id_offset, audio_id)
     return muxed
 
 

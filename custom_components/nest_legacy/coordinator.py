@@ -154,9 +154,21 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
         """Return raw data, useful for diagnostics."""
         return self._raw_data
 
-    async def async_reauthenticate(self, force: bool = False) -> None:
-        """(Re-)authenticate with the Nest API."""
+    async def async_reauthenticate(
+        self, force: bool = False, rejected_token: str | None = None
+    ) -> None:
+        """(Re-)authenticate with the Nest API.
+
+        rejected_token is the Google access token a request was refused with.
+        When it is given and another request has renewed the token meanwhile,
+        nothing is done, so requests refused together renew it once.
+        """
         async with self._auth_lock:
+            if (
+                rejected_token is not None
+                and self.client.google_access_token != rejected_token
+            ):
+                return
             if not force and not self.client.is_expired():
                 return
             data = self.config_entry.data

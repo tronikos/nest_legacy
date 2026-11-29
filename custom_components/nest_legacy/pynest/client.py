@@ -875,6 +875,14 @@ class NestClient:
         """
         return self._google_cookies
 
+    @property
+    def google_access_token(self) -> str | None:
+        """Return the Google access token, or None without a Google account.
+
+        Callers compare it to see whether another request renewed the token.
+        """
+        return self._google_access_token
+
     def is_expired(self) -> bool:
         """Check if the current session is expired."""
         if not self._nest_session:
@@ -2652,20 +2660,24 @@ class NestClient:
         yield BufferedMediaResponse(clip) if clip else None
 
     async def async_get_camera_event_preview(
-        self, device: NestCamera, event_id: str
+        self, device: NestCamera, event_id: str, width: int | None = None
     ) -> bytes | None:
         """Get the first video segment of a Protobuf camera event's recording.
 
         These events have no snapshot to serve as a thumbnail, but the first
         segment of the recording is a short, complete MP4 that a thumbnail can
-        be taken from. Raises NotAuthenticatedException when the camera
-        frontend rejects the Google access token.
+        be taken from. With width, it is taken from the narrowest video at
+        least that wide, if the recording has more than one. Raises
+        NotAuthenticatedException when the camera frontend rejects the Google
+        access token.
         """
         times = self._protobuf_camera_events.get(device.object_key, {}).get(event_id)
         if not device.is_protobuf or times is None or not self._google_access_token:
             return None
         async with asyncio.timeout(_EVENT_MEDIA_TIMEOUT):
-            streams = await self._async_get_protobuf_event_streams(device, *times)
+            streams = await self._async_get_protobuf_event_streams(
+                device, *times, preview_width=width
+            )
             if streams is None or not streams.video:
                 return None
             segment = await self._async_fetch_event_stream(streams.video[:1])
@@ -2688,15 +2700,24 @@ class NestClient:
         video = await self._async_fetch_event_stream(streams.video)
         if not video or not streams.audio:
             return video
-        audio = await self._async_fetch_event_stream(
-            streams.audio, _MAX_EVENT_CLIP_BYTES - len(video)
-        )
+        try:
+            audio = await self._async_fetch_event_stream(
+                streams.audio, _MAX_EVENT_CLIP_BYTES - len(video), audio=True
+            )
+        except ClientError as err:
+            # NotAuthenticatedException and timeouts still fail the clip.
+            _LOGGER.debug("Error fetching camera event audio: %r", err)
+            return video
         if not audio:
             return video
         return mux_fragmented_mp4(video, audio) or video
 
     async def _async_get_protobuf_event_streams(
-        self, device: NestCamera, event_start: float, event_end: float
+        self,
+        device: NestCamera,
+        event_start: float,
+        event_end: float,
+        preview_width: int | None = None,
     ) -> EventClipStreams | None:
         """Get the segment URLs of the recording that holds an event."""
         # An event without an end time yet has end_time 0.
@@ -2716,15 +2737,30 @@ class NestClient:
                 return None
             manifest = await response.text()
         return select_event_clip_streams(
-            manifest, event_start, event_end, base_url=manifest_url
+            manifest,
+            event_start,
+            event_end,
+            base_url=manifest_url,
+            preview_width=preview_width,
         )
 
     async def _async_fetch_event_stream(
-        self, segment_urls: list[str], max_bytes: int | None = None
+        self,
+        segment_urls: list[str],
+        max_bytes: int | None = None,
+        *,
+        audio: bool = False,
     ) -> bytearray | None:
-        """Download the segments of one stream and join them."""
+        """Download the segments of one stream and join them.
+
+        Gives up once the stream is larger than max_bytes, which for the audio
+        is what the video leaves of the clip's size limit.
+        """
         if max_bytes is None:
             max_bytes = _MAX_EVENT_CLIP_BYTES
+        if max_bytes <= 0:
+            _log_event_clip_too_large(audio=audio)
+            return None
         joined = bytearray()
         for index, url in enumerate(segment_urls):
             if not is_camera_frontend_url(url):
@@ -2736,10 +2772,7 @@ class NestClient:
                     return None
                 append_mp4_segment(joined, await response.read(), first=index == 0)
             if len(joined) > max_bytes:
-                _LOGGER.warning(
-                    "Camera event clip is larger than %s MB, not serving it",
-                    _MAX_EVENT_CLIP_BYTES // (1024 * 1024),
-                )
+                _log_event_clip_too_large(audio=audio)
                 return None
         return joined
 
@@ -3098,3 +3131,15 @@ class NestClient:
                         )
 
             seen_labels[resource_id][descriptor_full_name] = (trait_label, state)
+
+
+def _log_event_clip_too_large(*, audio: bool) -> None:
+    """Log that an event clip, or its audio, is over the clip size limit."""
+    limit = _MAX_EVENT_CLIP_BYTES // (1024 * 1024)
+    if audio:
+        _LOGGER.debug(
+            "Camera event clip with audio is larger than %s MB, serving it without",
+            limit,
+        )
+    else:
+        _LOGGER.warning("Camera event clip is larger than %s MB, not serving it", limit)

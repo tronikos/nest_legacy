@@ -5,6 +5,7 @@ import logging
 from typing import Any
 from unittest.mock import patch
 
+from aiohttp import ClientError
 from custom_components.nest_legacy.pynest import client as client_module
 from custom_components.nest_legacy.pynest.client import NestClient
 from custom_components.nest_legacy.pynest.exceptions import NotAuthenticatedException
@@ -121,13 +122,31 @@ def _full_box(
     return _box(box_type, bytes([version]) + flags.to_bytes(3, "big") + payload)
 
 
-def _track_init(track_id: int, timescale: int, handler: bytes) -> bytes:
-    """Return the ftyp and moov of a single-track fragmented MP4."""
-    mvhd = _full_box(b"mvhd", bytes(92) + (track_id + 1).to_bytes(4, "big"))
-    tkhd = _full_box(
-        b"tkhd", bytes(8) + track_id.to_bytes(4, "big") + bytes(68), flags=3
+def _track_init(
+    track_id: int, timescale: int, handler: bytes, *, version: int = 0
+) -> bytes:
+    """Return the ftyp and moov of a single-track fragmented MP4.
+
+    version is that of the mvhd, tkhd and mdhd: 1 has 64-bit times.
+    """
+    times = bytes(16 if version else 8)
+    duration = bytes(8 if version else 4)
+    mvhd = _full_box(
+        b"mvhd",
+        times + bytes(4) + duration + bytes(76) + (track_id + 1).to_bytes(4, "big"),
+        version=version,
     )
-    mdhd = _full_box(b"mdhd", bytes(8) + timescale.to_bytes(4, "big") + bytes(8))
+    tkhd = _full_box(
+        b"tkhd",
+        times + track_id.to_bytes(4, "big") + bytes(4) + duration + bytes(60),
+        version=version,
+        flags=3,
+    )
+    mdhd = _full_box(
+        b"mdhd",
+        times + timescale.to_bytes(4, "big") + duration + bytes(4),
+        version=version,
+    )
     hdlr = _full_box(b"hdlr", bytes(4) + handler + bytes(13))
     trak = _box(b"trak", tkhd + _box(b"mdia", mdhd + hdlr))
     trex = _full_box(b"trex", track_id.to_bytes(4, "big") + bytes(16))
@@ -141,13 +160,41 @@ def _fragment(
     *,
     sequence: int = 1,
     tfhd_flags: int = 0x020000,
+    tfdt_version: int = 1,
 ) -> bytes:
     """Return one movie fragment: a moof for one track and its mdat."""
     tfhd = _full_box(b"tfhd", track_id.to_bytes(4, "big"), flags=tfhd_flags)
-    tfdt = _full_box(b"tfdt", decode_time.to_bytes(8, "big"), version=1)
+    tfdt = _full_box(
+        b"tfdt",
+        decode_time.to_bytes(8 if tfdt_version else 4, "big"),
+        version=tfdt_version,
+    )
     traf = _box(b"traf", tfhd + tfdt)
     moof = _box(b"moof", _full_box(b"mfhd", sequence.to_bytes(4, "big")) + traf)
     return moof + _box(b"mdat", data)
+
+
+_CONTAINERS = frozenset({b"moov", b"trak", b"mdia", b"mvex", b"moof", b"traf"})
+
+
+def _replace_box(data: bytes, old: bytes, new: bytes) -> bytes:
+    """Replace one box, and fix the sizes of the boxes that hold it."""
+    at = data.index(old)
+    result = bytearray(data[:at] + new + data[at + len(old) :])
+    delta = len(new) - len(old)
+
+    def fix(start: int, end: int) -> None:
+        offset = start
+        while offset < end:
+            size = int.from_bytes(data[offset : offset + 4], "big")
+            box_type = data[offset + 4 : offset + 8]
+            if offset < at < offset + size and box_type in _CONTAINERS:
+                result[offset : offset + 4] = (size + delta).to_bytes(4, "big")
+                fix(offset + 8, offset + size)
+            offset += size
+
+    fix(0, len(data))
+    return bytes(result)
 
 
 def _video_segment(*fragments: bytes) -> bytes:
@@ -606,6 +653,43 @@ def test_mux_keeps_event_messages_with_their_fragment() -> None:
         _audio_segment(_fragment(7, 0, b"A")),
         # No fragments.
         _track_init(1, 48000, b"soun"),
+        # A fragment cut off between its moof and its mdat.
+        _audio_segment(_fragment(1, 0, b"A"))[: -len(_box(b"mdat", b"A")) - 8],
+        _audio_segment(_fragment(1, 0, b"A")[: -len(_box(b"mdat", b"A"))]),
+        _audio_segment(
+            _fragment(1, 0, b"A")[: -len(_box(b"mdat", b"A"))],
+            _box(b"emsg", b"x"),
+            _fragment(1, 9, b"B"),
+        ),
+        # Track IDs that leave no room for a second track, or are not valid.
+        _track_init(0xFFFFFFFE, 48000, b"soun") + _fragment(0xFFFFFFFE, 0, b"A"),
+        _track_init(0, 48000, b"soun") + _fragment(0, 0, b"A"),
+        # Boxes too short for the fields that are read or rewritten.
+        _replace_box(
+            _audio_segment(_fragment(1, 0, b"A")),
+            _full_box(b"mfhd", (1).to_bytes(4, "big")),
+            _full_box(b"mfhd", b""),
+        ),
+        _replace_box(
+            _audio_segment(_fragment(1, 0, b"A")),
+            _full_box(b"tfdt", bytes(8), version=1),
+            _full_box(b"tfdt", bytes(4), version=1),
+        ),
+        _replace_box(
+            _audio_segment(_fragment(1, 0, b"A")),
+            _full_box(b"tfdt", bytes(8), version=1),
+            _full_box(b"tfdt", bytes(8), version=2),
+        ),
+        _replace_box(
+            _audio_segment(_fragment(1, 0, b"A")),
+            _full_box(b"trex", (1).to_bytes(4, "big") + bytes(16)),
+            _full_box(b"trex", b""),
+        ),
+        _replace_box(
+            _audio_segment(_fragment(1, 0, b"A")),
+            _full_box(b"mvhd", bytes(92) + (2).to_bytes(4, "big")),
+            _full_box(b"mvhd", bytes(20)),
+        ),
     ],
 )
 def test_mux_gives_up_on_what_it_cannot_follow(audio: bytes) -> None:
@@ -613,6 +697,86 @@ def test_mux_gives_up_on_what_it_cannot_follow(audio: bytes) -> None:
     video = join_fragmented_mp4([_video_segment(_fragment(1, 0, b"VIDEO-1"))])
 
     assert mux_fragmented_mp4(video, join_fragmented_mp4([audio])) is None
+
+
+def test_mux_reads_64_bit_headers_and_32_bit_decode_times() -> None:
+    """Version 1 tkhd and mdhd, and version 0 tfdt, are read at their offsets."""
+    video = join_fragmented_mp4(
+        [
+            _track_init(1, 1000000, b"vide", version=1)
+            + _fragment(1, 0, b"VIDEO-1", tfdt_version=0)
+            + _fragment(1, 1000000, b"VIDEO-2", sequence=2, tfdt_version=0)
+        ]
+    )
+    audio = join_fragmented_mp4(
+        [
+            _track_init(1, 48000, b"soun", version=1)
+            + _fragment(1, 24000, b"AUDIO-1", tfdt_version=0)
+        ]
+    )
+
+    muxed = mux_fragmented_mp4(video, audio)
+
+    assert muxed is not None
+    order = [muxed.index(p) for p in (b"VIDEO-1", b"AUDIO-1", b"VIDEO-2")]
+    assert order == sorted(order)
+    # Version 1 tkhd: track_ID after two 64-bit times.
+    assert _fields(muxed, b"tkhd", 24) == [1, 2]
+    assert _fields(muxed, b"tfhd", 8) == [1, 2, 1]
+    mvhd = muxed.index(b"mvhd") - 4
+    mvhd_end = mvhd + int.from_bytes(muxed[mvhd : mvhd + 4], "big")
+    assert int.from_bytes(muxed[mvhd_end - 4 : mvhd_end], "big") == 3
+
+
+def test_clip_audio_with_the_highest_bandwidth() -> None:
+    """Of several audio representations, the one with most bandwidth is used."""
+    manifest = _manifest(
+        "<Period programDateTime='2026-09-21T14:13:18Z' duration='PT12S'>"
+        "<AdaptationSet contentType='video'><Representation width='1920'>"
+        "<BaseURL>https://nest-camera-frontend.googleapis.com/v/</BaseURL>"
+        "<SegmentList><SegmentURL media='0.m4v'/></SegmentList></Representation>"
+        "</AdaptationSet><AdaptationSet contentType='audio'>"
+        + "".join(
+            f"<Representation bandwidth='{bandwidth}'>"
+            f"<BaseURL>https://nest-camera-frontend.googleapis.com/a{bandwidth}/"
+            "</BaseURL><SegmentList><SegmentURL media='0.m4a'/></SegmentList>"
+            "</Representation>"
+            for bandwidth in (32000, 64000, 16000)
+        )
+        + "</AdaptationSet></Period>"
+    )
+
+    streams = select_event_clip_streams(manifest, EVENT_START, EVENT_END)
+
+    assert streams.audio == ["https://nest-camera-frontend.googleapis.com/a64000/0.m4a"]
+
+
+@pytest.mark.parametrize(
+    ("widths", "picked"),
+    [
+        ((1920, 640, 320, 160), 320),
+        ((1920, 640), 640),
+        ((160, 240), 240),
+        ((1920,), 1920),
+    ],
+)
+def test_preview_uses_the_narrowest_wide_enough_video(
+    widths: tuple[int, ...], picked: int
+) -> None:
+    """A thumbnail needs no more than its own width, if there is a choice."""
+    manifest = _manifest(
+        _period("during", "2026-09-21T14:13:18Z", "PT12S", widths=widths)
+    )
+
+    streams = select_event_clip_streams(
+        manifest, EVENT_START, EVENT_END, preview_width=320
+    )
+
+    stream = widths.index(picked)
+    assert (
+        streams.video[0]
+        == FRAGMENTS_URL.format(period="during", stream=stream) + "0.m4v"
+    )
 
 
 # --- Client ---------------------------------------------------------------
@@ -956,3 +1120,91 @@ async def test_protobuf_event_media_needs_a_google_token(
         _protobuf_camera(), "event-1", format="mp4"
     ) as response:
         assert response is None
+
+
+def _serve_clip_with_audio(aioclient_mock: AiohttpClientMocker, **audio: Any) -> bytes:
+    """Serve a recording with fragmented video, and its audio as given.
+
+    Returns the joined video, which is what a clip without its audio is.
+    """
+    aioclient_mock.get(
+        MANIFEST_URL,
+        text=_manifest(_period("during", "2026-09-21T14:13:18Z", "PT12S", segments=1)),
+    )
+    video = _video_segment(_fragment(1, 0, b"VIDEO-1"))
+    aioclient_mock.get(
+        FRAGMENTS_URL.format(period="during", stream=0) + "0.m4v", content=video
+    )
+    aioclient_mock.get(
+        FRAGMENTS_URL.format(period="during", stream=9) + "0.m4a", **audio
+    )
+    return bytes(join_fragmented_mp4([video]))
+
+
+async def _get_clip(client: NestClient) -> bytes | None:
+    """Return the clip of event-1, or None."""
+    async with client.async_get_camera_event_media_stream(
+        _protobuf_camera(), "event-1", format="mp4"
+    ) as response:
+        return None if response is None else await response.read()
+
+
+def _audio_fetched(aioclient_mock: AiohttpClientMocker) -> bool:
+    """Return whether the audio segment was requested."""
+    return any(str(call[1]).endswith(".m4a") for call in aioclient_mock.mock_calls)
+
+
+async def test_protobuf_event_audio_rejected_token(
+    google_client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A 401 on the audio is a stale token too, not a reason to drop the audio."""
+    await _list_events(google_client, aioclient_mock)
+    _serve_clip_with_audio(aioclient_mock, status=HTTPStatus.UNAUTHORIZED)
+
+    with pytest.raises(NotAuthenticatedException):
+        await _get_clip(google_client)
+
+
+async def test_protobuf_event_audio_connection_error(
+    google_client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """A connection error on the audio still serves the video."""
+    await _list_events(google_client, aioclient_mock)
+    video = _serve_clip_with_audio(aioclient_mock, exc=ClientError("reset"))
+
+    assert await _get_clip(google_client) == video
+
+
+async def test_protobuf_event_audio_over_the_size_limit(
+    google_client: NestClient,
+    aioclient_mock: AiohttpClientMocker,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Video that fits without its audio is served without it, quietly."""
+    await _list_events(google_client, aioclient_mock)
+    audio = _audio_segment(_fragment(1, 0, b"AUDIO-1"))
+    video = _serve_clip_with_audio(aioclient_mock, content=audio)
+
+    with (
+        patch.object(client_module, "_MAX_EVENT_CLIP_BYTES", len(video) + 8),
+        caplog.at_level(logging.DEBUG),
+    ):
+        assert await _get_clip(google_client) == video
+
+    assert _audio_fetched(aioclient_mock)
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+    assert "serving it without" in caplog.text
+
+
+async def test_protobuf_event_audio_with_no_room_left(
+    google_client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Video that takes the whole size limit leaves no audio to fetch."""
+    await _list_events(google_client, aioclient_mock)
+    audio = _audio_segment(_fragment(1, 0, b"AUDIO-1"))
+    video = _serve_clip_with_audio(aioclient_mock, content=audio)
+
+    with patch.object(client_module, "_MAX_EVENT_CLIP_BYTES", len(video)):
+        assert await _get_clip(google_client) == video
+
+    assert not _audio_fetched(aioclient_mock)
