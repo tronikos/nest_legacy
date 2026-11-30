@@ -224,10 +224,7 @@ _DESCRIPTIONS: tuple[NestBinarySensorEntityDescription, ...] = (
         translation_key="occupancy",
         device_class=BinarySensorDeviceClass.OCCUPANCY,
         value_fn=lambda device: device.occupancy,
-        device_types=(
-            NestWiredProtect,
-            NestThermostat,
-        ),
+        device_types=(NestWiredProtect,),
     ),
     # Thermostat sensors
     NestBinarySensorEntityDescription(

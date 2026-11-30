@@ -716,27 +716,6 @@ class NestParser:
         track_key = f"track.{device_id}"
         online = raw_data.get(track_key, {}).get("online", False)
 
-        # Occupancy
-        link_key = f"link.{device_id}"
-        structure_key = raw_data.get(link_key, {}).get("structure")
-        occupancy = False
-        if structure_key:
-            if structure_key in raw_data:
-                occupancy = not raw_data[structure_key].get("away", True)
-            elif (
-                pb_structure_key := _find_protobuf_structure_key(
-                    structure_key, raw_data
-                )
-            ) and (
-                struct_mode := raw_data[pb_structure_key].get(
-                    nest_occupancy_pb2.StructureModeTrait.DESCRIPTOR.full_name
-                )
-            ):
-                occupancy = (
-                    struct_mode.structureMode
-                    == nest_occupancy_pb2.StructureModeTrait.StructureMode.STRUCTURE_MODE_HOME
-                )
-
         hvac_state = ThermostatHvacState.OFF
         if (
             data.get("hvac_heater_state")
@@ -921,7 +900,6 @@ class NestParser:
             dehumidifier_state=data.get("dehumidifier_state", False),
             has_humidifier=data.get("has_humidifier", False),
             humidifier_state=data.get("humidifier_state", False),
-            occupancy=occupancy,
             battery_level=_scale_value(batt_volts, 3.6, 3.9, 0, 100)
             if batt_volts is not None
             else 0.0,
@@ -2003,22 +1981,6 @@ class NestParser:
             else:
                 battery_level = _scale_value(battery_voltage, 3.6, 3.9, 0, 100)
 
-        # Occupancy
-        struct_mode: nest_occupancy_pb2.StructureModeTrait | None = (
-            _find_device_structure_trait(
-                traits,
-                serial_number,
-                raw_data,
-                nest_occupancy_pb2.StructureModeTrait.DESCRIPTOR.full_name,
-            )
-        )
-        occupancy = (
-            struct_mode.structureMode
-            == nest_occupancy_pb2.StructureModeTrait.StructureMode.STRUCTURE_MODE_HOME
-            if struct_mode
-            else False
-        )
-
         return NestThermostat(
             object_key=key,
             serial_number=serial_number,
@@ -2082,7 +2044,6 @@ class NestParser:
             dual_fuel_breakpoint_override=dual_fuel_breakpoint_override,
             battery_level=battery_level,
             battery_voltage=battery_voltage,
-            occupancy=occupancy,
         )
 
     def _get_protect_battery(

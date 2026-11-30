@@ -24,7 +24,6 @@ from custom_components.nest_legacy.pynest.parser import NestParser
 from custom_components.nest_legacy.pynest.protobuf_gen.nest.trait import (
     hvac_pb2 as nest_hvac_pb2,
     located_pb2 as nest_located_pb2,
-    occupancy_pb2 as nest_occupancy_pb2,
     sensor_pb2 as nest_sensor_pb2,
     structure_pb2 as nest_structure_pb2,
 )
@@ -1137,56 +1136,32 @@ async def test_rest_camera_parses_string_booleans(
     assert camera.video_flipped is False
 
 
-async def test_rest_thermostat_occupancy_from_protobuf_structure(
-    parser: NestParser, raw_data: dict[str, Any]
-) -> None:
-    """A REST thermostat reads occupancy from the protobuf structure when REST structure is omitted."""
-    del raw_data["structure.00000000-0000-0000-0000-000000000001"]
-    raw_data["device.09AA00AA00AA0AAA"] = {
-        "serial_number": "09AA00AA00AA0AAA",
-        "current_schedule_mode": "HEAT",
-        "temperature_scale": "C",
-    }
-    raw_data["shared.09AA00AA00AA0AAA"] = {
-        "target_temperature": 21.0,
-        "target_temperature_type": "heat",
-        "current_temperature": 20.0,
-        "can_heat": True,
-        "can_cool": False,
-    }
-    raw_data["link.09AA00AA00AA0AAA"] = {
-        "structure": "structure.00000000-0000-0000-0000-000000000001"
-    }
-
-    thermostat = _by_serial(parser, raw_data)["09AA00AA00AA0AAA"]
-    assert isinstance(thermostat, NestThermostat)
-    assert thermostat.occupancy is True
-
-
 async def test_multi_home_protobuf_structure_traits(
     parser: NestParser, raw_data: dict[str, Any]
 ) -> None:
-    """Protobuf devices match their own home's occupancy and safety summary."""
+    """Protobuf devices match their own home's self-test and safety summary."""
+    cabin_self_test = nest_protect_pb2.LegacyStructureSelfTestTrait()
+    cabin_self_test.lastMstEndUtcSecs.FromSeconds(1000)
+    home_self_test = nest_protect_pb2.LegacyStructureSelfTestTrait()
+    home_self_test.lastMstEndUtcSecs.FromSeconds(2000)
     cabin_structure = {
         nest_structure_pb2.StructureInfoTrait.DESCRIPTOR.full_name: (
             nest_structure_pb2.StructureInfoTrait(
                 name="Cabin", rtsStructureId="structure.cabin-id"
             )
         ),
-        nest_occupancy_pb2.StructureModeTrait.DESCRIPTOR.full_name: (
-            nest_occupancy_pb2.StructureModeTrait(
-                structureMode=nest_occupancy_pb2.StructureModeTrait.StructureMode.STRUCTURE_MODE_AWAY
-            )
+        nest_protect_pb2.LegacyStructureSelfTestTrait.DESCRIPTOR.full_name: (
+            cabin_self_test
         ),
         nest_protect_pb2.SafetySummaryTrait.DESCRIPTOR.full_name: (
             nest_protect_pb2.SafetySummaryTrait()
         ),
     }
-    # Place the away cabin structure before the main home in raw_data.
+    # Place the cabin structure before the main home in raw_data.
     raw_data = {"STRUCTURE_00000000000000AA": cabin_structure, **raw_data}
-    raw_data[f"link.{THERMOSTAT_SERIAL}"] = {
-        "structure": "structure.00000000-0000-0000-0000-000000000001"
-    }
+    raw_data[STRUCTURE_KEY][
+        nest_protect_pb2.LegacyStructureSelfTestTrait.DESCRIPTOR.full_name
+    ] = home_self_test
     summary = nest_protect_pb2.SafetySummaryTrait(
         criticalDevices=[
             nest_protect_pb2.SafetySummaryTrait.DeviceStatus(
@@ -1203,5 +1178,5 @@ async def test_multi_home_protobuf_structure_traits(
 
     devices = _by_serial(parser, raw_data)
 
-    assert devices[THERMOSTAT_SERIAL].occupancy is True
+    assert devices[PROTECT_SERIAL].latest_manual_test_end_utc_secs == 2000
     assert devices[PROTECT_SERIAL].component_smoke_test_passed is False

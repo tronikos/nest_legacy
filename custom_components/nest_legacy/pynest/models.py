@@ -143,7 +143,6 @@ class NestThermostat(NestDevice):
     fan_timer_timeout: int = 0
     has_dehumidifier: bool = False
     dehumidifier_state: bool = False
-    occupancy: bool = False
     battery_level: float = 0.0
     leaf: bool = False
     temperature_lock: bool = False
