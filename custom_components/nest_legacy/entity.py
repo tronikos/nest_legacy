@@ -77,22 +77,20 @@ class NestEntity(CoordinatorEntity[NestCoordinator], Generic[DeviceT]):  # noqa:
         else:
             device_name = name.strip()
 
-        device_info = DeviceInfo(
+        connections: set[tuple[str, str]] = (
+            {(dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))}
+            if (mac := self._device.mac_address)
+            else set()
+        )
+
+        return DeviceInfo(
             identifiers={(DOMAIN, self._device.serial_number)},
+            connections=connections,
             name=device_name,
             manufacturer="Google",
             model=self._device.model,
             serial_number=self._device.hardware_serial_number,
             sw_version=self._device.software_version,
+            hw_version=self._device.hardware_version or None,
             suggested_area=self._device.location,
         )
-
-        if mac := self._device.mac_address:
-            device_info["connections"] = {
-                (dr.CONNECTION_NETWORK_MAC, dr.format_mac(mac))
-            }
-
-        if hw_version := self._device.hardware_version:
-            device_info["hw_version"] = hw_version
-
-        return device_info
