@@ -1,11 +1,11 @@
 """Data update coordinator for the Nest Legacy integration."""
 
 import asyncio
-from collections import deque
+from collections import OrderedDict
 import logging
 import random
 import time
-from typing import Any, override
+from typing import Any, NamedTuple, override
 
 from aiohttp import ClientError
 from google.protobuf.json_format import MessageToDict
@@ -30,7 +30,7 @@ from .const import (
     DEFAULT_EVENT_POLL_INTERVAL,
     DOMAIN,
 )
-from .events import NEST_LEGACY_EVENT
+from .events import NEST_LEGACY_EVENT, activity_event_rank
 from .pynest.client import NestClient
 from .pynest.exceptions import (
     BadCredentialsException,
@@ -41,11 +41,13 @@ from .pynest.exceptions import (
 )
 from .pynest.models import NestCamera, NestDevice, NestHeatLink, NestTempSensor
 from .pynest.parser import NestParser
+from .pynest.proto_pool import POOL
 from .pynest.protobuf_gen.nest.trait import guest_pb2 as nest_guest_pb2
 
 _LOGGER = logging.getLogger(__name__)
 
 MAX_EVENT_AGE_SECONDS = 60
+_MAX_PROCESSED_EVENTS = 1000
 MAX_BACKOFF_SECONDS = 60
 INITIAL_BACKOFF_SECONDS = 0.1
 # A camera whose event channel keeps failing after a forced refresh is paused
@@ -57,6 +59,15 @@ EVENT_PAUSE_MAX_SECONDS = 60 * 60
 
 
 type NestConfigEntry = ConfigEntry[NestCoordinator]
+
+
+class _SeenCameraEvent(NamedTuple):
+    """Best classification already published for one camera event ID."""
+
+    has_doorbell: bool
+    activity_rank: int
+    face_id: str | None
+    face_name: str | None
 
 
 def _get_device_serial(device_entry: dr.DeviceEntry) -> str | None:
@@ -102,7 +113,9 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
         self._observe_task: asyncio.Task | None = None
         self._poll_task: asyncio.Task | None = None
         self._raw_data: dict[str, Any] = {}
-        self._processed_event_ids: deque[str] = deque(maxlen=1000)
+        self._processed_events: OrderedDict[tuple[str, str], _SeenCameraEvent] = (
+            OrderedDict()
+        )
         # Cameras whose event poll already warned, so a persistent failure logs
         # once instead of on every cycle.
         self._event_poll_warned: set[str] = set()
@@ -153,9 +166,21 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
         """Return raw data, useful for diagnostics."""
         return self._raw_data
 
-    async def async_reauthenticate(self, force: bool = False) -> None:
-        """(Re-)authenticate with the Nest API."""
+    async def async_reauthenticate(
+        self, force: bool = False, rejected_token: str | None = None
+    ) -> None:
+        """(Re-)authenticate with the Nest API.
+
+        rejected_token is the Google access token a request was refused with.
+        When it is given and another request has renewed the token meanwhile,
+        nothing is done, so requests refused together renew it once.
+        """
         async with self._auth_lock:
+            if (
+                rejected_token is not None
+                and self.client.google_access_token != rejected_token
+            ):
+                return
             if not force and not self.client.is_expired():
                 return
             data = self.config_entry.data
@@ -311,7 +336,7 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
             guests_trait = traits.get(nest_guest_pb2.GuestsTrait.DESCRIPTOR.full_name)
             if guests_trait is None:
                 continue
-            guests_dict = MessageToDict(guests_trait)
+            guests_dict = MessageToDict(guests_trait, descriptor_pool=POOL)
             if "guests" in guests_dict:
                 result[resource_id] = guests_dict["guests"]
         return result
@@ -529,7 +554,12 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
                     force_reauth = False  # Reset on success
 
                 async for updates in self.client.async_observe_for_updates():
-                    failures = 0  # Reset on success
+                    if not updates:
+                        continue
+
+                    # Only real data proves the session works: the connection
+                    # marker arrives before Nest can reject the session in-band.
+                    failures = 0
 
                     if not self.observer_healthy:
                         self.observer_healthy = True
@@ -538,9 +568,6 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
                     if self._observer_unavailable_logged:
                         _LOGGER.info("Nest Protobuf stream connection restored")
                         self._observer_unavailable_logged = False
-
-                    if not updates:
-                        continue
 
                     # Deep merge protobuf updates into raw_data
                     for resource_id, traits in updates.items():
@@ -957,10 +984,45 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
 
         for event in events:
             event_id = event.get("id")
-            if not event_id or event_id in self._processed_event_ids:
+            if not event_id:
                 continue
 
-            self._processed_event_ids.append(event_id)
+            event_types = event.get("types", ())
+            has_doorbell = "doorbell" in event_types
+            rank = activity_event_rank(event_types)
+            face_id = event.get("face_id") or None
+            face_name = event.get("face_name") or None
+
+            event_key = (device.serial_number, event_id)
+            previous = self._processed_events.get(event_key)
+            if previous is not None:
+                # Re-fire an already-seen detection only when Google upgrades
+                # it to a higher-priority type (e.g. person -> face) or fills
+                # in familiar face identity, never just for end_time growth.
+                upgraded = (
+                    (has_doorbell and not previous.has_doorbell)
+                    or rank < previous.activity_rank
+                    or (previous.face_id is None and face_id is not None)
+                    or (previous.face_name is None and face_name is not None)
+                )
+                if not upgraded:
+                    continue
+                self._processed_events.move_to_end(event_key)
+                self._processed_events[event_key] = _SeenCameraEvent(
+                    has_doorbell=previous.has_doorbell or has_doorbell,
+                    activity_rank=min(previous.activity_rank, rank),
+                    face_id=face_id or previous.face_id,
+                    face_name=face_name or previous.face_name,
+                )
+            else:
+                self._processed_events[event_key] = _SeenCameraEvent(
+                    has_doorbell=has_doorbell,
+                    activity_rank=rank,
+                    face_id=face_id,
+                    face_name=face_name,
+                )
+                while len(self._processed_events) > _MAX_PROCESSED_EVENTS:
+                    self._processed_events.popitem(last=False)
 
             _LOGGER.debug(
                 "New event for %s %s: %s", device.location, device.name, event

@@ -164,3 +164,84 @@ async def test_vehicle_and_package_events(
     state = hass.states.get(MOTION_ENTITY)
     assert state is not None
     assert state.attributes[ATTR_EVENT_TYPE] == expected
+
+
+async def test_event_exposes_window_attributes(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Window metadata and face details are exposed on the event entity."""
+    _fire(
+        hass,
+        ["face"],
+        window_id="1630600866",
+        window_start_time=1790000000.5,
+        window_end_time=1790000036.8,
+        face_id="5280",
+        face_name="Jason",
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(MOTION_ENTITY)
+    assert state is not None
+    assert state.attributes[ATTR_EVENT_TYPE] == "camera_face"
+    assert state.attributes["window_id"] == "1630600866"
+    assert state.attributes["window_start_time"] == 1790000000.5
+    assert state.attributes["window_end_time"] == 1790000036.8
+    assert state.attributes["face_id"] == "5280"
+    assert state.attributes["face_name"] == "Jason"
+
+
+async def test_event_upgrade_from_person_to_face_does_not_double_ring_chime(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """Upgrading an event to face fires motion again without re-triggering chime."""
+    chime_states: list[str] = []
+    motion_types: list[str | None] = []
+
+    def _record(event: Any) -> None:
+        entity_id = event.data["entity_id"]
+        new_state = event.data["new_state"]
+        if entity_id == CHIME_ENTITY:
+            chime_states.append(new_state.state)
+        elif entity_id == MOTION_ENTITY:
+            motion_types.append(new_state.attributes.get(ATTR_EVENT_TYPE))
+
+    hass.bus.async_listen("state_changed", _record)
+
+    _fire(hass, ["doorbell", "person"])
+    await hass.async_block_till_done()
+
+    # Same event ID upgraded to face with identity.
+    _fire(hass, ["doorbell", "face"], face_id="5280", face_name="Jason")
+    await hass.async_block_till_done()
+
+    # Duplicate delivery with identical face details is ignored.
+    _fire(hass, ["doorbell", "face"], face_id="5280", face_name="Jason")
+    await hass.async_block_till_done()
+
+    assert len(chime_states) == 1
+    assert motion_types == ["camera_person", "camera_face"]
+    state = hass.states.get(MOTION_ENTITY)
+    assert state is not None
+    assert state.attributes["face_id"] == "5280"
+    assert state.attributes["face_name"] == "Jason"
+
+
+async def test_event_enriches_face_identity_on_same_face_event(
+    hass: HomeAssistant, init_integration: MockConfigEntry
+) -> None:
+    """A face event that initially lacked face_name re-triggers once the name arrives."""
+    seen_names: list[str | None] = []
+
+    def _record(event: Any) -> None:
+        if event.data["entity_id"] == MOTION_ENTITY:
+            seen_names.append(event.data["new_state"].attributes.get("face_name"))
+
+    hass.bus.async_listen("state_changed", _record)
+
+    _fire(hass, ["face"], face_id="5280")
+    await hass.async_block_till_done()
+    _fire(hass, ["face"], face_id="5280", face_name="Jason")
+    await hass.async_block_till_done()
+
+    assert seen_names == [None, "Jason"]

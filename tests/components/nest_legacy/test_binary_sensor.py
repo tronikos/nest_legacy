@@ -3,9 +3,6 @@
 from typing import Any
 from unittest.mock import AsyncMock
 
-from custom_components.nest_legacy.pynest.protobuf_gen.nest.trait import (
-    occupancy_pb2 as nest_occupancy_pb2,
-)
 from custom_components.nest_legacy.pynest.protobuf_gen.weave.trait import (
     security_pb2 as weave_security_pb2,
 )
@@ -17,13 +14,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 
 from . import setup_integration
-from .const import LOCK_KEY, PROTECT_SERIAL, STRUCTURE_KEY
+from .const import LOCK_KEY, PROTECT_SERIAL, THERMOSTAT_SERIAL
 
 from pytest_homeassistant.common import MockConfigEntry, snapshot_platform
 
 SMOKE_ENTITY = "binary_sensor.hallway_hallway_protect_smoke"
 CO_ENTITY = "binary_sensor.hallway_hallway_protect_carbon_monoxide"
-OCCUPANCY_ENTITY = "binary_sensor.hallway_hallway_upstairs_occupancy"
 TAMPER_ENTITY = "binary_sensor.front_door_front_door_tamper"
 PROTECT_CONNECTIVITY_ENTITY = "binary_sensor.hallway_hallway_protect_connectivity"
 HUSHED_ENTITY = "binary_sensor.hallway_hallway_protect_alarm_hushed"
@@ -78,22 +74,15 @@ async def test_alarms_trigger(
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")
-async def test_occupancy_follows_the_structure(
+async def test_no_occupancy_sensor_on_thermostat(
     hass: HomeAssistant,
-    mock_config_entry: MockConfigEntry,
-    mock_nest_client: AsyncMock,
-    observe_data: dict[str, dict[str, Any]],
+    init_integration: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
 ) -> None:
-    """Occupancy follows the home's mode."""
-    mode = observe_data[STRUCTURE_KEY][
-        nest_occupancy_pb2.StructureModeTrait.DESCRIPTOR.full_name
-    ]
-    mode.structureMode = (
-        nest_occupancy_pb2.StructureModeTrait.StructureMode.STRUCTURE_MODE_AWAY
+    """Thermostats do not expose an occupancy binary sensor."""
+    assert not entity_registry.async_get_entity_id(
+        Platform.BINARY_SENSOR, "nest_legacy", f"{THERMOSTAT_SERIAL}-occupancy"
     )
-    await setup_integration(hass, mock_config_entry)
-
-    assert hass.states.get(OCCUPANCY_ENTITY).state == STATE_OFF
 
 
 @pytest.mark.usefixtures("entity_registry_enabled_by_default")

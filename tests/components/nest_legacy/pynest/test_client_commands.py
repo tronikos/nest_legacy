@@ -878,7 +878,8 @@ _EventType = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHis
 def _camera_history_response(*event_types: int) -> bytes:
     """Return a serialized camera history answer with one event of these types."""
     history = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHistoryResponse()
-    event = history.cameraEventWindow.cameraEvent.add(eventId="event-1")
+    window = history.cameraEventWindow.add()
+    event = window.cameraEvent.add(eventId="event-1")
     event.eventType.extend(event_types)
     event.startTime.seconds = 1790000000
     event.endTime.seconds = 1790000010
@@ -915,3 +916,94 @@ async def test_protobuf_camera_events_use_the_rest_type_names(
             "animal-dog",
         ]
     ]
+
+
+async def test_protobuf_camera_events_parse_multiple_windows_and_familiar_faces(
+    client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Multiple event windows retain their own metadata and per-event familiar faces."""
+    history = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHistoryResponse()
+
+    win1 = history.cameraEventWindow.add(uuid="win-1")
+    win1.startTime.seconds = 1790000000
+    win1.startTime.nanos = 500_000_000
+    win1.endTime.seconds = 1790000030
+    # Window-level familiarFace must not bleed onto non-face events in the window.
+    win1.familiarFace.faceId = "5280"
+    win1.familiarFace.faceName = "Jason "
+
+    ev_face = win1.cameraEvent.add(eventId="ev-face")
+    ev_face.eventType.append(_EventType.EVENT_FACE)
+    ev_face.startTime.seconds = 1790000002
+    ev_face.endTime.seconds = 1790000025
+    ev_face.familiarFace.faceId = "5280"
+    ev_face.familiarFace.faceName = "Jason "
+
+    ev_motion = win1.cameraEvent.add(eventId="ev-motion")
+    ev_motion.eventType.append(_EventType.EVENT_MOTION)
+    ev_motion.startTime.seconds = 1790000020
+    ev_motion.endTime.seconds = 1790000028
+
+    win2 = history.cameraEventWindow.add(uuid="win-2")
+    win2.startTime.seconds = 1790001000
+    win2.endTime.seconds = 1790001012
+    ev_unfamiliar = win2.cameraEvent.add(eventId="ev-unfamiliar")
+    ev_unfamiliar.eventType.append(_EventType.EVENT_UNFAMILIAR_FACE)
+    ev_unfamiliar.startTime.seconds = 1790001002
+    ev_unfamiliar.endTime.seconds = 1790001010
+    ev_unfamiliar.familiarFace.faceId = "1761"
+
+    response = v1_pb2.SendCommandResponse()
+    op = response.sendCommandResponse.add().traitOperations.add()
+    op.event.event.Pack(history, type_url_prefix="type.nestlabs.com/")
+    aioclient_mock.post(SEND_COMMAND_URL, content=response.SerializeToString())
+
+    events = await client.async_get_camera_events(_protobuf_camera())
+
+    assert [e["id"] for e in events] == ["ev-unfamiliar", "ev-motion", "ev-face"]
+    unfamiliar, motion, face = events
+    assert unfamiliar["window_id"] == "win-2"
+    assert unfamiliar["window_start_time"] == pytest.approx(1790001000.0)
+    assert unfamiliar["window_end_time"] == pytest.approx(1790001012.0)
+    assert unfamiliar["face_id"] == "1761"
+    assert "face_name" not in unfamiliar
+
+    assert motion["window_id"] == "win-1"
+    assert motion["window_start_time"] == pytest.approx(1790000000.5)
+    assert motion["window_end_time"] == pytest.approx(1790000030.0)
+    assert "face_id" not in motion
+    assert "face_name" not in motion
+
+    assert face["window_id"] == "win-1"
+    assert face["window_start_time"] == pytest.approx(1790000000.5)
+    assert face["window_end_time"] == pytest.approx(1790000030.0)
+    assert face["face_id"] == "5280"
+    assert face["face_name"] == "Jason"
+
+
+async def test_protobuf_camera_events_filter_by_types(
+    client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Filtering protobuf camera events by type narrows results without dropping cache."""
+    history = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHistoryResponse()
+    win = history.cameraEventWindow.add(uuid="win-1")
+    ev1 = win.cameraEvent.add(eventId="ev-1")
+    ev1.eventType.append(_EventType.EVENT_MOTION)
+    ev1.startTime.seconds = 1790000000
+    ev1.endTime.seconds = 1790000005
+    ev2 = win.cameraEvent.add(eventId="ev-2")
+    ev2.eventType.append(_EventType.EVENT_FACE)
+    ev2.startTime.seconds = 1790000010
+    ev2.endTime.seconds = 1790000020
+
+    response = v1_pb2.SendCommandResponse()
+    op = response.sendCommandResponse.add().traitOperations.add()
+    op.event.event.Pack(history, type_url_prefix="type.nestlabs.com/")
+    aioclient_mock.post(SEND_COMMAND_URL, content=response.SerializeToString())
+
+    camera = _protobuf_camera()
+    events = await client.async_get_camera_events(camera, types=["face"])
+
+    assert [e["id"] for e in events] == ["ev-2"]
+    # Both events were remembered for media lookup before filtering.
+    assert set(client._protobuf_camera_events[camera.object_key]) == {"ev-1", "ev-2"}

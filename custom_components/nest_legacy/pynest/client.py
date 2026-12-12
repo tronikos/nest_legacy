@@ -17,10 +17,7 @@ from aiohttp import (
     ContentTypeError,
     FormData,
 )
-import google.protobuf.any_pb2
-from google.protobuf.duration_pb2 import Duration  # pylint: disable=no-name-in-module
 from google.protobuf.message import Message
-from google.protobuf.timestamp_pb2 import Timestamp  # pylint: disable=no-name-in-module
 
 from .enums import (
     BucketType,
@@ -39,6 +36,16 @@ from .exceptions import (
     NonRetryablePynestException,
     NotAuthenticatedException,
     PynestException,
+)
+from .media import (
+    DASH_MANIFEST_URL_FORMAT,
+    BufferedMediaResponse,
+    EventClipStreams,
+    append_mp4_segment,
+    is_camera_frontend_url,
+    iso_utc,
+    mux_fragmented_mp4,
+    select_event_clip_streams,
 )
 from .models import (
     Bucket,
@@ -379,6 +386,16 @@ _OBSERVE_TIMEOUT = 600  # seconds
 _CONNECT_TIMEOUT = 60  # seconds
 _PROTOBUF_COMMAND_TIMEOUT = 30  # seconds
 
+# Stored event media of Protobuf-only cameras (see media.py).
+# Recording periods start a few seconds before the event that triggered them.
+_EVENT_CLIP_PADDING = 10  # seconds
+# For the manifest and all segments of one clip together.
+_EVENT_MEDIA_TIMEOUT = 60  # seconds
+# Clips are joined in memory; a recording larger than this is not served.
+_MAX_EVENT_CLIP_BYTES = 200 * 1024 * 1024
+# Events remembered per camera, so their media can be served by event id.
+_MAX_CACHED_EVENTS_PER_CAMERA = 500
+
 _LOGGER = logging.getLogger(__package__)
 
 
@@ -409,6 +426,21 @@ def _get_trait_copy(traits: dict[str, Any] | None, trait_class: type[_T]) -> _T:
         new_trait.CopyFrom(trait)
         return new_trait
     return trait_class()
+
+
+def _build_trait_update_request(
+    resource_id: str, trait_label: str, trait: Message
+) -> v1_pb2.TraitUpdateStateRequest:
+    """Build a TraitUpdateStateRequest with the trait packed into its state."""
+    req = v1_pb2.TraitUpdateStateRequest(
+        traitRequest=v1_pb2.TraitRequest(
+            resourceId=resource_id,
+            traitLabel=trait_label,
+            requestId=str(uuid.uuid4()),
+        )
+    )
+    req.state.Pack(trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX)
+    return req
 
 
 def _raise_for_status_code(status_code: int, msg: str) -> NoReturn:
@@ -524,6 +556,10 @@ class NestClient:
         ]
         self._nest_session: NestSession | None = None
         self._google_cookies: str | None = None
+        self._google_access_token: str | None = None
+        # Per camera: event id -> (start_time, end_time), least recently listed
+        # first.
+        self._protobuf_camera_events: dict[str, dict[str, tuple[float, float]]] = {}
         self._camera_session_token: str | None = None
         self._raw_data: dict[str, Any] = {}
         self._buckets_for_subscription: list[Bucket] = []
@@ -562,7 +598,7 @@ class NestClient:
         """Authenticate using Google issue token and cookies."""
         try:
             auth = await self._async_get_access_token_from_cookies(issue_token, cookies)
-            return await self._async_authenticate(auth.access_token)
+            session = await self._async_authenticate(auth.access_token)
         except (ClientError, TimeoutError, PynestException) as err:
             _LOGGER.debug(
                 "Expected error during Google credential authentication: %r", err
@@ -573,6 +609,10 @@ class NestClient:
                 "Unexpected error during Google credential authentication"
             )
             raise
+        # Kept for the camera frontend, which serves the stored event media of
+        # Protobuf-only cameras and takes this token as a Bearer token.
+        self._google_access_token = auth.access_token
+        return session
 
     async def async_authenticate_with_nest_token(
         self, access_token: str
@@ -834,6 +874,14 @@ class NestClient:
         a failed one, so the next attempt doesn't reuse superseded cookies.
         """
         return self._google_cookies
+
+    @property
+    def google_access_token(self) -> str | None:
+        """Return the Google access token, or None without a Google account.
+
+        Callers compare it to see whether another request renewed the token.
+        """
+        return self._google_access_token
 
     def is_expired(self) -> bool:
         """Check if the current session is expired."""
@@ -1144,10 +1192,7 @@ class NestClient:
 
             # Calculate end time
             end_seconds = int(time.time()) + duration_seconds if is_boost else 0
-            end_ts = Timestamp()
-            end_ts.FromSeconds(end_seconds)
-
-            hot_water_settings_trait.boostTimerEnd.CopyFrom(end_ts)
+            hot_water_settings_trait.boostTimerEnd.FromSeconds(end_seconds)
 
         if "hot_water_temperature" in data:
             update_required = True
@@ -1174,19 +1219,11 @@ class NestClient:
             ]
 
         if update_required:
-            any_proto = google.protobuf.any_pb2.Any()
             # Note: Hot Water traits are usually on the thermostat resource
-            any_proto.Pack(
-                hot_water_settings_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.associated_thermostat_object_key,
-                    traitLabel="hot_water_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
+            req = _build_trait_update_request(
+                device.associated_thermostat_object_key,
+                "hot_water_settings",
+                hot_water_settings_trait,
             )
             await self._async_update_trait_state(req)
 
@@ -1333,29 +1370,17 @@ class NestClient:
                 if value
                 else nest_camera_pb2.CameraState.CAMERA_OFF
             )
-            now = Timestamp()
-            now.GetCurrentTime()
-
             recording_toggle_settings_trait = _get_trait_copy(
                 current_traits, nest_camera_pb2.RecordingToggleSettingsTrait
             )
             recording_toggle_settings_trait.targetCameraState = target_state
             recording_toggle_settings_trait.changeModeReason = 2
-            recording_toggle_settings_trait.settingsUpdated.CopyFrom(now)
+            recording_toggle_settings_trait.settingsUpdated.GetCurrentTime()
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "recording_toggle_settings",
                 recording_toggle_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="recording_toggle_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -1366,19 +1391,10 @@ class NestClient:
             )
             doorbell_indoor_chime_settings_trait.chimeEnabled = value
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "doorbell_indoor_chime_settings",
                 doorbell_indoor_chime_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="doorbell_indoor_chime_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -1389,18 +1405,10 @@ class NestClient:
             )
             microphone_settings_trait.enableMicrophone = value
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
-                microphone_settings_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="microphone_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
+            req = _build_trait_update_request(
+                device.object_key,
+                "microphone_settings",
+                microphone_settings_trait,
             )
             await self._async_update_trait_state(req)
 
@@ -1423,19 +1431,10 @@ class NestClient:
                 "ntp_green_led_enable"
             ]
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "night_time_promise_settings",
                 nighttime_promise_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="night_time_promise_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -1452,18 +1451,10 @@ class NestClient:
                     "steam_detection_enable"
                 ]
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
-                safety_alarm_settings_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="safety_alarm_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
+            req = _build_trait_update_request(
+                device.object_key,
+                "safety_alarm_settings",
+                safety_alarm_settings_trait,
             )
             await self._async_update_trait_state(req)
 
@@ -1499,8 +1490,8 @@ class NestClient:
                             nest_ui_pb2.EnhancedPathlightSettingsTrait.PATHLIGHT_CONDITION_DARKNESS,
                             nest_ui_pb2.EnhancedPathlightSettingsTrait.PATHLIGHT_CONDITION_MOTION,
                         ],
-                        timeout=Duration(seconds=600),
                     )
+                    t1.timeout.seconds = 600
                     # triggers is a map so there is no IndexError
                     enhanced_pathlight_settings_trait.triggers[1].CopyFrom(t1)
 
@@ -1519,19 +1510,10 @@ class NestClient:
                     # To disable, clear triggers
                     enhanced_pathlight_settings_trait.triggers.clear()
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "pathlight_settings",
                 enhanced_pathlight_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="pathlight_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -1765,18 +1747,10 @@ class NestClient:
                         "auto_relock_duration"
                     ]
 
-                any_proto = google.protobuf.any_pb2.Any()
-                any_proto.Pack(
-                    enhanced_state_proto, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-                )
-
-                request = v1_pb2.TraitUpdateStateRequest(
-                    traitRequest=v1_pb2.TraitRequest(
-                        resourceId=device.object_key,
-                        traitLabel="enhanced_bolt_lock_settings",
-                        requestId=str(uuid.uuid4()),
-                    ),
-                    state=any_proto,
+                request = _build_trait_update_request(
+                    device.object_key,
+                    "enhanced_bolt_lock_settings",
+                    enhanced_state_proto,
                 )
                 try:
                     await self._async_update_trait_state(request)
@@ -1796,16 +1770,10 @@ class NestClient:
                         "auto_relock_duration"
                     ]
 
-                any_proto = google.protobuf.any_pb2.Any()
-                any_proto.Pack(state_proto, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX)
-
-                request = v1_pb2.TraitUpdateStateRequest(
-                    traitRequest=v1_pb2.TraitRequest(
-                        resourceId=device.object_key,
-                        traitLabel="bolt_lock_settings",
-                        requestId=str(uuid.uuid4()),
-                    ),
-                    state=any_proto,
+                request = _build_trait_update_request(
+                    device.object_key,
+                    "bolt_lock_settings",
+                    state_proto,
                 )
                 await self._async_update_trait_state(request)
 
@@ -1968,7 +1936,6 @@ class NestClient:
         self,
         device: NestThermostat,
         data: dict[str, Any],
-        now: Timestamp,
         current_traits: dict[str, Any] | None = None,
         is_eco: bool | None = None,
     ) -> None:
@@ -1998,17 +1965,10 @@ class NestClient:
 
         # Execute updates sequentially (but properly combined traits)
         if update_eco:
-            any_proto_eco = google.protobuf.any_pb2.Any()
-            any_proto_eco.Pack(
-                eco_mode_settings_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-            )
-            req_eco = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="eco_mode_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto_eco,
+            req_eco = _build_trait_update_request(
+                device.object_key,
+                "eco_mode_settings",
+                eco_mode_settings_trait,
             )
             await self._async_update_trait_state(req_eco)
 
@@ -2016,24 +1976,16 @@ class NestClient:
             actor_info = nest_hvac_pb2.HvacActor.HvacActorStruct(
                 method=nest_hvac_pb2.HvacActor.HvacActorMethod.HVAC_ACTOR_METHOD_IOS,
                 originator=weave_common_pb2.ResourceId(resourceId=device.object_key),
-                timeOfAction=now,
             )
+            actor_info.timeOfAction.GetCurrentTime()
             target_temperature_settings_trait.targetTemperature.currentActorInfo.CopyFrom(
                 actor_info
             )
 
-            any_proto_target = google.protobuf.any_pb2.Any()
-            any_proto_target.Pack(
+            req_target = _build_trait_update_request(
+                device.object_key,
+                "target_temperature_settings",
                 target_temperature_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-            req_target = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="target_temperature_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto_target,
             )
             await self._async_update_trait_state(req_target)
 
@@ -2041,7 +1993,6 @@ class NestClient:
         self,
         device: NestThermostat,
         data: dict[str, Any],
-        now: Timestamp,
         current_traits: dict[str, Any] | None = None,
     ) -> None:
         """Handle fan updates for protobuf thermostat."""
@@ -2069,30 +2020,16 @@ class NestClient:
                 nest_hvac_pb2.FanControlTrait.FanSpeedSetting.FAN_SPEED_SETTING_STAGE3
             )
 
-        timer_end_ts = Timestamp()
-        if is_on:
-            timer_end_ts.FromSeconds(timeout_end)
-        else:
-            timer_end_ts.FromSeconds(0)
-
         fan_control_settings_trait = _get_trait_copy(
             current_traits, nest_hvac_pb2.FanControlSettingsTrait
         )
-        fan_control_settings_trait.timerEnd.CopyFrom(timer_end_ts)
+        fan_control_settings_trait.timerEnd.FromSeconds(timeout_end if is_on else 0)
         fan_control_settings_trait.timerSpeed = speed_enum
 
-        any_proto = google.protobuf.any_pb2.Any()
-        any_proto.Pack(
-            fan_control_settings_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX
-        )
-
-        req = v1_pb2.TraitUpdateStateRequest(
-            traitRequest=v1_pb2.TraitRequest(
-                resourceId=device.object_key,
-                traitLabel="fan_control_settings",
-                requestId=str(uuid.uuid4()),
-            ),
-            state=any_proto,
+        req = _build_trait_update_request(
+            device.object_key,
+            "fan_control_settings",
+            fan_control_settings_trait,
         )
         await self._async_update_trait_state(req)
 
@@ -2106,9 +2043,6 @@ class NestClient:
         _LOGGER.debug(
             "Setting protobuf thermostat property for %s: %s", device.object_key, data
         )
-
-        now = Timestamp()
-        now.GetCurrentTime()
 
         # Compute the intended eco state from the payload upfront, before any
         # API calls, so that later
@@ -2140,19 +2074,10 @@ class NestClient:
             )
             eco_state_trait.ecoMode = mode_enum
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "eco_mode_state",
                 eco_state_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="eco_mode_state",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -2164,7 +2089,7 @@ class NestClient:
             or "target_temperature_high" in data
         ):
             await self._set_proto_thermostat_target_settings(
-                device, data, now, current_traits, is_eco=intended_is_eco
+                device, data, current_traits, is_eco=intended_is_eco
             )
 
         # Handle Humidifier, Dehumidifier and Target Humidity
@@ -2194,25 +2119,16 @@ class NestClient:
                     humidity_level
                 )
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "humidity_control_settings",
                 humidity_control_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="humidity_control_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
         # Handle Fan Control
         if "fan_timer_timeout" in data or "fan_timer_speed" in data:
-            await self._set_proto_thermostat_fan(device, data, now, current_traits)
+            await self._set_proto_thermostat_fan(device, data, current_traits)
 
         # Handle Temperature Lock
         if "temperature_lock" in data:
@@ -2221,19 +2137,10 @@ class NestClient:
             )
             temperature_lock_settings_trait.enabled = data["temperature_lock"]
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "temperature_lock_settings",
                 temperature_lock_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="temperature_lock_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -2253,19 +2160,10 @@ class NestClient:
                     _DUAL_FUEL_OVERRIDE_MAP[DualFuelBreakpointOverride(override)]
                 )
 
-            any_proto = google.protobuf.any_pb2.Any()
-            any_proto.Pack(
+            req = _build_trait_update_request(
+                device.object_key,
+                "equipment_settings",
                 equipment_settings_trait,
-                type_url_prefix=_NESTLABS_TYPE_URL_PREFIX,
-            )
-
-            req = v1_pb2.TraitUpdateStateRequest(
-                traitRequest=v1_pb2.TraitRequest(
-                    resourceId=device.object_key,
-                    traitLabel="equipment_settings",
-                    requestId=str(uuid.uuid4()),
-                ),
-                state=any_proto,
             )
             await self._async_update_trait_state(req)
 
@@ -2374,16 +2272,10 @@ class NestClient:
         else:
             return  # No change needed
 
-        any_proto = google.protobuf.any_pb2.Any()
-        any_proto.Pack(rcs_trait, type_url_prefix=_NESTLABS_TYPE_URL_PREFIX)
-
-        req = v1_pb2.TraitUpdateStateRequest(
-            traitRequest=v1_pb2.TraitRequest(
-                resourceId=thermostat_key,
-                traitLabel="remote_comfort_sensing_settings",
-                requestId=str(uuid.uuid4()),
-            ),
-            state=any_proto,
+        req = _build_trait_update_request(
+            thermostat_key,
+            "remote_comfort_sensing_settings",
+            rcs_trait,
         )
         await self._async_update_trait_state(req)
 
@@ -2583,8 +2475,10 @@ class NestClient:
     ):
         """Get a historical media stream from a camera event."""
         if device.is_protobuf:
-            # Historical MP4 clips are not available over simple REST GET for Protobuf cameras
-            yield None
+            async with self._async_get_protobuf_event_media(
+                device, event_id, format
+            ) as response:
+                yield response
             return
 
         if not device.nexus_api_http_server_url:
@@ -2621,7 +2515,14 @@ class NestClient:
                 yield None
 
     def _parse_protobuf_camera_event(
-        self, cam_event: Any, event_type_enum: Any, events: list[dict[str, Any]]
+        self,
+        cam_event: Any,
+        event_type_enum: Any,
+        events: list[dict[str, Any]],
+        *,
+        window_id: str | None = None,
+        window_start_time: float | None = None,
+        window_end_time: float | None = None,
     ) -> None:
         """Parse a single protobuf camera event."""
         event_types = []
@@ -2651,15 +2552,27 @@ class NestClient:
         if not zone_ids:
             zone_ids = [1]
 
-        events.append(
-            {
-                "id": cam_event.eventId,
-                "start_time": start_t,
-                "end_time": end_t,
-                "types": event_types,
-                "zone_ids": zone_ids,
-            }
-        )
+        event_dict: dict[str, Any] = {
+            "id": cam_event.eventId,
+            "start_time": start_t,
+            "end_time": end_t,
+            "types": event_types,
+            "zone_ids": zone_ids,
+        }
+        if window_id:
+            event_dict["window_id"] = window_id
+        if window_start_time is not None:
+            event_dict["window_start_time"] = window_start_time
+        if window_end_time is not None:
+            event_dict["window_end_time"] = window_end_time
+
+        if cam_event.HasField("familiarFace"):
+            if face_id := cam_event.familiarFace.faceId.strip():
+                event_dict["face_id"] = face_id
+            if face_name := cam_event.familiarFace.faceName.strip():
+                event_dict["face_name"] = face_name
+
+        events.append(event_dict)
 
     async def _async_get_protobuf_camera_events(
         self,
@@ -2674,15 +2587,9 @@ class NestClient:
             end_time = int(time.time())
 
         # Construct Request
-        start_ts = Timestamp()
-        start_ts.FromSeconds(start_time)
-        end_ts = Timestamp()
-        end_ts.FromSeconds(end_time)
-
-        history_req = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHistoryRequest(
-            queryStartTime=start_ts,
-            queryEndTime=end_ts,
-        )
+        history_req = nest_history_pb2.CameraObservationHistoryTrait.CameraObservationHistoryRequest()
+        history_req.queryStartTime.FromSeconds(start_time)
+        history_req.queryEndTime.FromSeconds(end_time)
 
         command = v1_pb2.ResourceCommand(traitLabel="camera_observation_history")
         command.command.Pack(
@@ -2719,18 +2626,212 @@ class NestClient:
                 history_response = response_class()
                 op.event.event.Unpack(history_response)
 
-                if not history_response.HasField("cameraEventWindow"):
-                    continue
-
-                # Iterate through events in the time window
-                for cam_event in history_response.cameraEventWindow.cameraEvent:
-                    self._parse_protobuf_camera_event(
-                        cam_event, event_type_enum, events
+                # Iterate through each event time window and its detections
+                for window in history_response.cameraEventWindow:
+                    window_id = window.uuid or None
+                    window_start_time = (
+                        window.startTime.seconds + (window.startTime.nanos / 1e9)
+                        if window.HasField("startTime")
+                        else None
                     )
+                    window_end_time = (
+                        window.endTime.seconds + (window.endTime.nanos / 1e9)
+                        if window.HasField("endTime")
+                        else None
+                    )
+                    for cam_event in window.cameraEvent:
+                        self._parse_protobuf_camera_event(
+                            cam_event,
+                            event_type_enum,
+                            events,
+                            window_id=window_id,
+                            window_start_time=window_start_time,
+                            window_end_time=window_end_time,
+                        )
 
         # Sort by start_time descending to match legacy API behavior
         events.sort(key=lambda x: x["start_time"], reverse=True)
+        self._remember_protobuf_camera_events(device, events)
         return events
+
+    def _remember_protobuf_camera_events(
+        self, device: NestCamera, events: list[dict[str, Any]]
+    ) -> None:
+        """Remember events so their media can be looked up by event id.
+
+        The cache evicts the events listed longest ago, not the oldest ones, so
+        an older day that was just browsed stays playable. The events come
+        newest first, so if one listing holds more than the cache, its newest
+        events are the ones kept.
+        """
+        cache = self._protobuf_camera_events.setdefault(device.object_key, {})
+        for event in reversed(events):
+            cache.pop(event["id"], None)
+            cache[event["id"]] = (event["start_time"], event["end_time"])
+        while len(cache) > _MAX_CACHED_EVENTS_PER_CAMERA:
+            cache.pop(next(iter(cache)))
+
+    @contextlib.asynccontextmanager
+    async def _async_get_protobuf_event_media(
+        self, device: NestCamera, event_id: str, format: str
+    ):
+        """Get the stored clip of a Protobuf camera event.
+
+        Raises NotAuthenticatedException when the camera frontend rejects the
+        Google access token, so the caller can re-authenticate and retry.
+        """
+        times = self._protobuf_camera_events.get(device.object_key, {}).get(event_id)
+        if times is None or not self._google_access_token or format != "mp4":
+            # An event this client has not listed; a legacy Nest token, which
+            # the camera frontend does not accept; or a thumbnail, which these
+            # events have no snapshot URL for (see async_get_camera_event_preview).
+            yield None
+            return
+
+        async with asyncio.timeout(_EVENT_MEDIA_TIMEOUT):
+            clip = await self._async_get_protobuf_event_clip(device, *times)
+        yield BufferedMediaResponse(clip) if clip else None
+
+    async def async_get_camera_event_preview(
+        self, device: NestCamera, event_id: str, width: int | None = None
+    ) -> bytes | None:
+        """Get the first video segment of a Protobuf camera event's recording.
+
+        These events have no snapshot to serve as a thumbnail, but the first
+        segment of the recording is a short, complete MP4 that a thumbnail can
+        be taken from. With width, it is taken from the narrowest video at
+        least that wide, if the recording has more than one. Raises
+        NotAuthenticatedException when the camera frontend rejects the Google
+        access token.
+        """
+        times = self._protobuf_camera_events.get(device.object_key, {}).get(event_id)
+        if not device.is_protobuf or times is None or not self._google_access_token:
+            return None
+        async with asyncio.timeout(_EVENT_MEDIA_TIMEOUT):
+            streams = await self._async_get_protobuf_event_streams(
+                device, *times, preview_width=width
+            )
+            if streams is None or not streams.video:
+                return None
+            segment = await self._async_fetch_event_stream(streams.video[:1])
+        return bytes(segment) if segment else None
+
+    async def _async_get_protobuf_event_clip(
+        self, device: NestCamera, event_start: float, event_end: float
+    ) -> bytearray | None:
+        """Download the recording that holds an event as one MP4.
+
+        The video and audio are separate streams on the camera frontend. The
+        audio is added when the recording has it; if it cannot be fetched or
+        joined, the clip is served as video only.
+        """
+        streams = await self._async_get_protobuf_event_streams(
+            device, event_start, event_end
+        )
+        if streams is None:
+            return None
+        video = await self._async_fetch_event_stream(streams.video)
+        if not video or not streams.audio:
+            return video
+        try:
+            audio = await self._async_fetch_event_stream(
+                streams.audio, _MAX_EVENT_CLIP_BYTES - len(video), audio=True
+            )
+        except ClientError as err:
+            # NotAuthenticatedException and timeouts still fail the clip.
+            _LOGGER.debug("Error fetching camera event audio: %r", err)
+            return video
+        if not audio:
+            return video
+        return mux_fragmented_mp4(video, audio) or video
+
+    async def _async_get_protobuf_event_streams(
+        self,
+        device: NestCamera,
+        event_start: float,
+        event_end: float,
+        preview_width: int | None = None,
+    ) -> EventClipStreams | None:
+        """Get the segment URLs of the recording that holds an event."""
+        # An event without an end time yet has end_time 0.
+        event_end = max(event_start, event_end)
+        manifest_url = DASH_MANIFEST_URL_FORMAT.format(device_id=device.object_key)
+        params = [
+            ("start_time", iso_utc(event_start - _EVENT_CLIP_PADDING)),
+            ("end_time", iso_utc(event_end + _EVENT_CLIP_PADDING)),
+            ("variant", "2"),
+            ("types", "1"),
+            ("types", "2"),
+        ]
+        async with self._session.get(
+            manifest_url, params=params, headers=self._get_camera_frontend_headers()
+        ) as response:
+            if not self._camera_frontend_response_ok(response.status, "manifest"):
+                return None
+            manifest = await response.text()
+        return select_event_clip_streams(
+            manifest,
+            event_start,
+            event_end,
+            base_url=manifest_url,
+            preview_width=preview_width,
+        )
+
+    async def _async_fetch_event_stream(
+        self,
+        segment_urls: list[str],
+        max_bytes: int | None = None,
+        *,
+        audio: bool = False,
+    ) -> bytearray | None:
+        """Download the segments of one stream and join them.
+
+        Gives up once the stream is larger than max_bytes, which for the audio
+        is what the video leaves of the clip's size limit.
+        """
+        if max_bytes is None:
+            max_bytes = _MAX_EVENT_CLIP_BYTES
+        if max_bytes <= 0:
+            _log_event_clip_too_large(audio=audio)
+            return None
+        joined = bytearray()
+        for index, url in enumerate(segment_urls):
+            if not is_camera_frontend_url(url):
+                return None
+            async with self._session.get(
+                url, headers=self._get_camera_frontend_headers()
+            ) as response:
+                if not self._camera_frontend_response_ok(response.status, "segment"):
+                    return None
+                append_mp4_segment(joined, await response.read(), first=index == 0)
+            if len(joined) > max_bytes:
+                _log_event_clip_too_large(audio=audio)
+                return None
+        return joined
+
+    @staticmethod
+    def _camera_frontend_response_ok(status: int, what: str) -> bool:
+        """Check a camera frontend response; raise if the token was rejected."""
+        if status == 401:
+            raise NotAuthenticatedException(
+                f"Camera frontend rejected the access token for an event {what}"
+            )
+        if status == 404:
+            # Fresh events take a minute or two to upload, and older cameras
+            # are not in this namespace at all.
+            _LOGGER.debug("Camera event %s not found", what)
+        elif not 200 <= status < 300:
+            # 403 usually means no access to the recording (e.g. no Nest
+            # Aware), which re-authenticating does not change.
+            _LOGGER.warning("Failed to get camera event %s. Status: %s", what, status)
+        return 200 <= status < 300
+
+    def _get_camera_frontend_headers(self) -> dict[str, str]:
+        """Get headers for the host that serves stored camera event media."""
+        return {
+            "User-Agent": _USER_AGENT,
+            "Authorization": f"Bearer {self._google_access_token}",
+        }
 
     async def async_get_camera_events(
         self,
@@ -2751,9 +2852,17 @@ class NestClient:
                     )
                     self._legacy_protobuf_events_warned = True
                 return []
-            return await self._async_get_protobuf_camera_events(
+            events = await self._async_get_protobuf_camera_events(
                 device, start_time, end_time
             )
+            if types:
+                wanted = set(types)
+                return [
+                    event
+                    for event in events
+                    if wanted.intersection(event.get("types", ()))
+                ]
+            return events
 
         if not device.nexus_api_http_server_url:
             return []
@@ -2845,15 +2954,26 @@ class NestClient:
             full_frame_data = buffer[:frame_size]
             del buffer[:frame_size]
 
-            if tag >> 3 == 1:  # Field 1: observeResponse
-                outer_response = v2_pb2.ObserveResponse()
-                outer_response.ParseFromString(bytes(full_frame_data))
+            outer_response = v2_pb2.ObserveResponse()
+            outer_response.ParseFromString(bytes(full_frame_data))
 
-                for inner_response in outer_response.observeResponse:
-                    updates = self._parse_observe_response(inner_response)
-                    if updates:
-                        yield updates
-            else:
+            for inner_response in outer_response.observeResponse:
+                updates = self._parse_observe_response(inner_response)
+                if updates:
+                    yield updates
+
+            if outer_response.status.code != 0:
+                # Nest rejects a stale session in-band: the HTTP response is
+                # still 200, so without this the stream just ends and is
+                # reopened at once with the same session, in a tight loop.
+                _raise_for_status_code(
+                    outer_response.status.code,
+                    f"Observe stream closed: {outer_response.status.message}",
+                )
+
+            if not outer_response.observeResponse and not outer_response.HasField(
+                "status"
+            ):
                 _LOGGER.debug(
                     "Skipping unknown field tag %s in observe stream",
                     tag >> 3,
@@ -2894,6 +3014,8 @@ class NestClient:
                     for updates in self._parse_observe_buffer(buffer):
                         yield updates
 
+        except PynestException:
+            raise
         except TimeoutError:
             _LOGGER.debug("Stream connection timed out due to inactivity")
         except ClientError as err:
@@ -3050,3 +3172,15 @@ class NestClient:
                         )
 
             seen_labels[resource_id][descriptor_full_name] = (trait_label, state)
+
+
+def _log_event_clip_too_large(*, audio: bool) -> None:
+    """Log that an event clip, or its audio, is over the clip size limit."""
+    limit = _MAX_EVENT_CLIP_BYTES // (1024 * 1024)
+    if audio:
+        _LOGGER.debug(
+            "Camera event clip with audio is larger than %s MB, serving it without",
+            limit,
+        )
+    else:
+        _LOGGER.warning("Camera event clip is larger than %s MB, not serving it", limit)

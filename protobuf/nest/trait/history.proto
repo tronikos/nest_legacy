@@ -91,7 +91,7 @@ message CameraObservationHistoryTrait {
             int32 unknown = 10;
         }
 
-        CameraEventTimeWindow cameraEventWindow = 1;
+        repeated CameraEventTimeWindow cameraEventWindow = 1;
     }
 }
 
