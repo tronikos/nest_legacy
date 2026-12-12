@@ -6,6 +6,7 @@ from typing import Any, override
 from bidict import bidict
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     FAN_AUTO,
     FAN_ON,
     PRESET_ECO,
@@ -254,6 +255,14 @@ class NestClimate(NestEntity[NestThermostat], ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         """Set new target temperature."""
         payload: dict[str, Any] = {}
+
+        # climate.set_temperature may carry an hvac_mode; validate it against
+        # self.hvac_modes (core only coerces to HVACMode) and send it in the
+        # same write so "heat to 72" from an off thermostat turns heating on.
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+            if nest_mode := _HVAC_MODE_BIDICT.inverse.get(hvac_mode):
+                payload["hvac_mode"] = nest_mode.value
 
         if self.device.is_eco_mode:
             # Signal client layer to exit eco before applying setpoint

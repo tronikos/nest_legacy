@@ -1836,10 +1836,15 @@ class NestClient:
                 elif mode == ThermostatHvacMode.RANGE:
                     target_temperature_settings_trait.targetTemperature.setpointType = nest_hvac_pb2.SetPointScheduleSettingsTrait.SetPointType.SET_POINT_TYPE_RANGE
 
-        if not eco_mode_active and (
-            "target_temperature" in data
-            or "target_temperature_low" in data
-            or "target_temperature_high" in data
+        effective_mode = data.get("hvac_mode", device.hvac_mode)
+        if (
+            not eco_mode_active
+            and effective_mode != ThermostatHvacMode.OFF
+            and (
+                "target_temperature" in data
+                or "target_temperature_low" in data
+                or "target_temperature_high" in data
+            )
         ):
             update_target = True
             self._apply_target_temperature_to_trait(
@@ -1943,11 +1948,7 @@ class NestClient:
         if is_eco is None:
             is_eco = device.is_eco_mode
 
-        eco_mode_active = (
-            device.hvac_mode
-            in (ThermostatHvacMode.OFF, "eco", "ecoheat", "ecocool", "ecorange")
-            or is_eco
-        )
+        eco_mode_active = bool(is_eco)
 
         update_eco = False
         eco_mode_settings_trait = _get_trait_copy(

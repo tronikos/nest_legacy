@@ -449,6 +449,84 @@ async def test_exit_eco_is_sent_before_the_setpoint(
     assert target.targetTemperature.heatingTarget.value == 21.0
 
 
+async def test_off_protobuf_thermostat_hvac_mode_and_setpoint(
+    client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Turning an OFF protobuf thermostat on with a setpoint updates target, not Eco."""
+    _mock_trait_updates(aioclient_mock)
+    off_thermostat = NestThermostat(
+        object_key=THERMOSTAT_KEY,
+        serial_number="18B430DDDDDD0002",
+        name="Thermostat",
+        hvac_mode=ThermostatHvacMode.OFF,
+        target_temperature=19.0,
+        is_eco_mode=False,
+        is_protobuf=True,
+    )
+    eco = nest_hvac_pb2.EcoModeSettingsTrait()
+    eco.ecoTemperatureHeat.enabled = True
+    eco.ecoTemperatureHeat.value.value = 14.0
+    eco.ecoTemperatureCool.enabled = True
+    eco.ecoTemperatureCool.value.value = 28.0
+    existing_target = nest_hvac_pb2.TargetTemperatureSettingsTrait()
+    existing_target.enabled.value = False
+    existing_target.targetTemperature.setpointType = _SET_POINT_TYPE.SET_POINT_TYPE_HEAT
+    existing_target.targetTemperature.heatingTarget.value = 19.0
+    existing_target.targetTemperature.coolingTarget.value = 26.0
+
+    await client.async_set_device_data(
+        off_thermostat,
+        {"hvac_mode": "heat", "target_temperature": 22.22222222222222},
+        current_traits={
+            nest_hvac_pb2.EcoModeSettingsTrait.DESCRIPTOR.full_name: eco,
+            nest_hvac_pb2.TargetTemperatureSettingsTrait.DESCRIPTOR.full_name: (
+                existing_target
+            ),
+        },
+    )
+
+    (update,) = _trait_updates(aioclient_mock)
+    assert update.traitRequest.traitLabel == "target_temperature_settings"
+    target = _unpack(update.state, nest_hvac_pb2.TargetTemperatureSettingsTrait)
+    assert target.enabled.value is True
+    assert target.targetTemperature.setpointType == _SET_POINT_TYPE.SET_POINT_TYPE_HEAT
+    assert target.targetTemperature.heatingTarget.value == pytest.approx(
+        22.22222222222222
+    )
+    assert target.targetTemperature.coolingTarget.value == pytest.approx(26.0)
+
+
+async def test_protobuf_thermostat_off_with_temperature_preserves_eco_and_targets(
+    client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Turning a protobuf thermostat OFF alongside a temperature leaves Eco and targets intact."""
+    _mock_trait_updates(aioclient_mock)
+    eco = nest_hvac_pb2.EcoModeSettingsTrait()
+    eco.ecoTemperatureHeat.enabled = True
+    eco.ecoTemperatureHeat.value.value = 14.0
+    existing_target = nest_hvac_pb2.TargetTemperatureSettingsTrait()
+    existing_target.enabled.value = True
+    existing_target.targetTemperature.setpointType = _SET_POINT_TYPE.SET_POINT_TYPE_HEAT
+    existing_target.targetTemperature.heatingTarget.value = 19.0
+
+    await client.async_set_device_data(
+        _thermostat(),
+        {"hvac_mode": "off", "target_temperature": 22.0},
+        current_traits={
+            nest_hvac_pb2.EcoModeSettingsTrait.DESCRIPTOR.full_name: eco,
+            nest_hvac_pb2.TargetTemperatureSettingsTrait.DESCRIPTOR.full_name: (
+                existing_target
+            ),
+        },
+    )
+
+    (update,) = _trait_updates(aioclient_mock)
+    assert update.traitRequest.traitLabel == "target_temperature_settings"
+    target = _unpack(update.state, nest_hvac_pb2.TargetTemperatureSettingsTrait)
+    assert target.enabled.value is False
+    assert target.targetTemperature.heatingTarget.value == pytest.approx(19.0)
+
+
 async def test_activating_a_sensor_keeps_the_other_rcs_settings(
     client: NestClient, aioclient_mock: AiohttpClientMocker
 ) -> None:
