@@ -864,3 +864,35 @@ async def test_clip_view_cache_ttl_eviction_and_empty_clip_range(
     empty_resp = await client.get(f"{base}/empty/clip", headers={"Range": "bytes=0-1"})
     assert empty_resp.status == HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE
     assert empty_resp.headers["Content-Range"] == "bytes */0"
+
+
+async def test_browse_events_includes_face_name_in_title(
+    hass: HomeAssistant,
+    init_integration: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+) -> None:
+    """Face events show the recognized name in the Media Browser title."""
+    mock_nest_client.async_get_camera_events.return_value = [
+        {
+            "id": "ev-named",
+            "start_time": 1767315600,
+            "end_time": 1767315610,
+            "types": ["face"],
+            "face_name": "Jason ",
+        },
+        {
+            "id": "ev-unfamiliar",
+            "start_time": 1767315500,
+            "end_time": 1767315510,
+            "types": ["unfamiliar-face"],
+        },
+    ]
+
+    browse = await async_browse_media(
+        hass,
+        f"{URI_SCHEME}{DOMAIN}/{init_integration.entry_id}/{CAMERA_SERIAL}/{DAY}/all",
+    )
+
+    assert len(browse.children) == 2
+    assert browse.children[0].title.startswith("Face (Jason) at ")
+    assert browse.children[1].title.startswith("Unfamiliar-face at ")

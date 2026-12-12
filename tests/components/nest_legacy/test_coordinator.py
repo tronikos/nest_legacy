@@ -917,3 +917,65 @@ async def test_subscriber_does_not_reload_before_first_protobuf_update(
         await _settle(hass, mock_nest_client.async_subscribe_for_updates, 2)
 
     mock_reload.assert_not_called()
+
+
+async def test_camera_event_upgrade_refires_without_spamming_on_end_time_growth(
+    hass: HomeAssistant,
+    mock_config_entry: MockConfigEntry,
+    mock_nest_client: AsyncMock,
+) -> None:
+    """Same event ID re-fires on type/face upgrade, not on provisional end growth."""
+    await _setup_without_event_poll(hass, mock_config_entry)
+    fired = async_capture_events(hass, NEST_LEGACY_EVENT)
+    coordinator = _coordinator(mock_config_entry)
+    camera = _camera("DEVICE_0000000000000003", CAMERA_SERIAL, "Camera")
+
+    polls = [
+        [{"id": "ev-1", "start_time": 100.0, "end_time": 102.0, "types": ["person"]}],
+        # Provisional end extended only -> must not re-fire.
+        [{"id": "ev-1", "start_time": 100.0, "end_time": 115.0, "types": ["person"]}],
+        # Lower-priority type added -> must not re-fire.
+        [
+            {
+                "id": "ev-1",
+                "start_time": 100.0,
+                "end_time": 115.0,
+                "types": ["person", "motion"],
+            }
+        ],
+        # Upgraded to face with familiar face metadata -> must re-fire.
+        [
+            {
+                "id": "ev-1",
+                "start_time": 100.0,
+                "end_time": 120.0,
+                "types": ["face"],
+                "face_id": "5280",
+                "face_name": "Jason",
+            }
+        ],
+        # Further end_time extension after face -> must not re-fire.
+        [
+            {
+                "id": "ev-1",
+                "start_time": 100.0,
+                "end_time": 135.0,
+                "types": ["face"],
+                "face_id": "5280",
+                "face_name": "Jason",
+            }
+        ],
+        # Downgrade/flapping back to person -> must not re-fire.
+        [{"id": "ev-1", "start_time": 100.0, "end_time": 135.0, "types": ["person"]}],
+    ]
+    mock_nest_client.async_get_camera_events.side_effect = polls
+
+    with patch.object(coordinator, "_cameras_to_poll", return_value=[camera]):
+        for _ in polls:
+            await coordinator._async_poll_cameras_once(start_time=0, poll_interval=0)
+
+    assert len(fired) == 2
+    assert fired[0].data["nest_event"]["types"] == ["person"]
+    assert fired[1].data["nest_event"]["types"] == ["face"]
+    assert fired[1].data["nest_event"]["face_id"] == "5280"
+    assert fired[1].data["nest_event"]["face_name"] == "Jason"

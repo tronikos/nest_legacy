@@ -1,5 +1,6 @@
 """Event platform for Nest Legacy."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import override
 
@@ -25,6 +26,7 @@ from .events import (
     EVENT_TYPE_CAMERA_SOUND,
     EVENT_TYPE_CAMERA_VEHICLE,
     EVENT_TYPE_DOORBELL_CHIME,
+    NEST_EVENT_TYPE_PRIORITY,
     NEST_LEGACY_EVENT,
 )
 from .pynest.models import NestCamera, NestDevice, NestDoorbell
@@ -51,26 +53,7 @@ _NEST_EVENT_TYPE_MAP = {
 }
 
 
-# Priority order for selecting a single HA event type when a Nest event carries
-# multiple types simultaneously (e.g. ["person", "face"]). More specific types
-# rank higher so the richest event type wins. A package event usually also
-# carries the person who delivered or retrieved it, so it ranks above them.
-_NEST_EVENT_TYPE_PRIORITY: list[str] = [
-    "doorbell",
-    "package-delivered",
-    "package-retrieved",
-    "face",
-    "unfamiliar-face",
-    "person",
-    "animal-dog",
-    "animal-cat",
-    "animal",
-    "vehicle",
-    "person-talking",
-    "dog-barking",
-    "sound",
-    "motion",
-]
+_MAX_SEEN_EVENTS = 1000
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -159,6 +142,9 @@ class NestEventEntity(NestEntity[NestDevice], EventEntity):
         super().__init__(coordinator, device)
         self.entity_description = description
         self._attr_unique_id = f"{device.serial_number}-{description.key}"
+        self._seen_events: OrderedDict[str, tuple[str, str | None, str | None]] = (
+            OrderedDict()
+        )
 
     @callback
     def _async_handle_event(self, event: Event) -> None:
@@ -174,7 +160,7 @@ class NestEventEntity(NestEntity[NestDevice], EventEntity):
         nest_type = next(
             (
                 t
-                for t in _NEST_EVENT_TYPE_PRIORITY
+                for t in NEST_EVENT_TYPE_PRIORITY
                 if t in nest_event_types and t in self.entity_description.event_filter
             ),
             None,
@@ -197,8 +183,35 @@ class NestEventEntity(NestEntity[NestDevice], EventEntity):
         if event_type == EVENT_TYPE_DOORBELL_CHIME:
             event_type = DoorbellEventType.RING
 
+        nest_event_id = nest_event.get("id")
+        face_id = nest_event.get("face_id") or None
+        face_name = nest_event.get("face_name") or None
+        if nest_event_id:
+            prev = self._seen_events.get(nest_event_id)
+            if prev is not None:
+                prev_type, prev_face_id, prev_face_name = prev
+                face_enriched = event_type == EVENT_TYPE_CAMERA_FACE and (
+                    (prev_face_id is None and face_id is not None)
+                    or (prev_face_name is None and face_name is not None)
+                )
+                if event_type == prev_type and not face_enriched:
+                    return
+                self._seen_events.move_to_end(nest_event_id)
+                self._seen_events[nest_event_id] = (
+                    event_type,
+                    face_id or prev_face_id,
+                    face_name or prev_face_name,
+                )
+            else:
+                self._seen_events[nest_event_id] = (event_type, face_id, face_name)
+                while len(self._seen_events) > _MAX_SEEN_EVENTS:
+                    self._seen_events.popitem(last=False)
+
         attributes = {
-            "nest_event_id": nest_event.get("id"),
+            "nest_event_id": nest_event_id,
+            "window_id": nest_event.get("window_id"),
+            "window_start_time": nest_event.get("window_start_time"),
+            "window_end_time": nest_event.get("window_end_time"),
             "camera_uuid": nest_event.get("camera_uuid"),
             "start_time": nest_event.get("start_time"),
             "end_time": nest_event.get("end_time"),

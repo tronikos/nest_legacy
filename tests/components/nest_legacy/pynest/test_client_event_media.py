@@ -244,8 +244,9 @@ def _history_response(
     does for an event that is still going on.
     """
     history = _HISTORY_RESPONSE()
+    window = history.cameraEventWindow.add()
     for event_id, start, end in events:
-        event = history.cameraEventWindow.cameraEvent.add(eventId=event_id)
+        event = window.cameraEvent.add(eventId=event_id)
         event.eventType.append(
             _HISTORY_RESPONSE.CameraEventTimeWindow.EventType.EVENT_MOTION
         )

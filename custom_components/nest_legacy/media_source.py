@@ -778,6 +778,8 @@ class NestMediaSource(MediaSource):
                 start_time /= 1000
             dt_object = dt_util.as_local(dt_util.utc_from_timestamp(start_time))
             display_type = ", ".join(event.get("types", [])).capitalize()
+            if face_name := (event.get("face_name") or "").strip():
+                display_type = f"{display_type} ({face_name})"
             title = f"{display_type} at {dt_object.strftime('%H:%M:%S')}"
 
             # Resolvable identifier

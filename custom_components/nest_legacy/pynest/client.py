@@ -2515,7 +2515,14 @@ class NestClient:
                 yield None
 
     def _parse_protobuf_camera_event(
-        self, cam_event: Any, event_type_enum: Any, events: list[dict[str, Any]]
+        self,
+        cam_event: Any,
+        event_type_enum: Any,
+        events: list[dict[str, Any]],
+        *,
+        window_id: str | None = None,
+        window_start_time: float | None = None,
+        window_end_time: float | None = None,
     ) -> None:
         """Parse a single protobuf camera event."""
         event_types = []
@@ -2545,15 +2552,27 @@ class NestClient:
         if not zone_ids:
             zone_ids = [1]
 
-        events.append(
-            {
-                "id": cam_event.eventId,
-                "start_time": start_t,
-                "end_time": end_t,
-                "types": event_types,
-                "zone_ids": zone_ids,
-            }
-        )
+        event_dict: dict[str, Any] = {
+            "id": cam_event.eventId,
+            "start_time": start_t,
+            "end_time": end_t,
+            "types": event_types,
+            "zone_ids": zone_ids,
+        }
+        if window_id:
+            event_dict["window_id"] = window_id
+        if window_start_time is not None:
+            event_dict["window_start_time"] = window_start_time
+        if window_end_time is not None:
+            event_dict["window_end_time"] = window_end_time
+
+        if cam_event.HasField("familiarFace"):
+            if face_id := cam_event.familiarFace.faceId.strip():
+                event_dict["face_id"] = face_id
+            if face_name := cam_event.familiarFace.faceName.strip():
+                event_dict["face_name"] = face_name
+
+        events.append(event_dict)
 
     async def _async_get_protobuf_camera_events(
         self,
@@ -2607,14 +2626,28 @@ class NestClient:
                 history_response = response_class()
                 op.event.event.Unpack(history_response)
 
-                if not history_response.HasField("cameraEventWindow"):
-                    continue
-
-                # Iterate through events in the time window
-                for cam_event in history_response.cameraEventWindow.cameraEvent:
-                    self._parse_protobuf_camera_event(
-                        cam_event, event_type_enum, events
+                # Iterate through each event time window and its detections
+                for window in history_response.cameraEventWindow:
+                    window_id = window.uuid or None
+                    window_start_time = (
+                        window.startTime.seconds + (window.startTime.nanos / 1e9)
+                        if window.HasField("startTime")
+                        else None
                     )
+                    window_end_time = (
+                        window.endTime.seconds + (window.endTime.nanos / 1e9)
+                        if window.HasField("endTime")
+                        else None
+                    )
+                    for cam_event in window.cameraEvent:
+                        self._parse_protobuf_camera_event(
+                            cam_event,
+                            event_type_enum,
+                            events,
+                            window_id=window_id,
+                            window_start_time=window_start_time,
+                            window_end_time=window_end_time,
+                        )
 
         # Sort by start_time descending to match legacy API behavior
         events.sort(key=lambda x: x["start_time"], reverse=True)
@@ -2819,9 +2852,17 @@ class NestClient:
                     )
                     self._legacy_protobuf_events_warned = True
                 return []
-            return await self._async_get_protobuf_camera_events(
+            events = await self._async_get_protobuf_camera_events(
                 device, start_time, end_time
             )
+            if types:
+                wanted = set(types)
+                return [
+                    event
+                    for event in events
+                    if wanted.intersection(event.get("types", ()))
+                ]
+            return events
 
         if not device.nexus_api_http_server_url:
             return []
