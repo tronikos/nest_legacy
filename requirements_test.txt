@@ -20,4 +20,4 @@ prek==0.5.10
 pylint==4.1.3
 pylint-per-file-ignores==4.0.0
 # Home Assistant's pylint plugins are not published to PyPI; install them from core.
-pylint-home-assistant @ git+https://github.com/home-assistant/core.git@dev#subdirectory=packages/pylint-home-assistant
+pylint-homeassistant @ git+https://github.com/home-assistant/core.git@dev#subdirectory=packages/pylint-homeassistant

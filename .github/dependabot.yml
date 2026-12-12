@@ -18,7 +18,7 @@ updates:
     cooldown:
       default-days: 7
     ignore:
-      - dependency-name: "pylint-home-assistant"
+      - dependency-name: "pylint-homeassistant"
     groups:
       test-dependencies:
         patterns:

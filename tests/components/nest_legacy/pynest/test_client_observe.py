@@ -1,7 +1,6 @@
 """Tests for the protobuf observe stream and camera event history."""
 
 import asyncio
-import logging
 from typing import Any
 
 from custom_components.nest_legacy.pynest.client import NestClient
@@ -298,7 +297,6 @@ async def test_observe_warns_once_about_a_repeated_collision(
     )
     aioclient_mock.post(OBSERVE_URL, content=frame + frame + frame)
 
-    caplog.set_level(logging.DEBUG)
     await _collect(client)
 
     assert caplog.text.count("only one will be used") == 1
