@@ -256,16 +256,17 @@ class NestClimate(NestEntity[NestThermostat], ClimateEntity):
         """Set new target temperature."""
         payload: dict[str, Any] = {}
 
+        # climate.set_temperature may carry an hvac_mode; validate it against
+        # self.hvac_modes (core only coerces to HVACMode) and send it in the
+        # same write so "heat to 72" from an off thermostat turns heating on.
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            self._valid_mode_or_raise("hvac", hvac_mode, self.hvac_modes)
+            if nest_mode := _HVAC_MODE_BIDICT.inverse.get(hvac_mode):
+                payload["hvac_mode"] = nest_mode.value
+
         if self.device.is_eco_mode:
             # Signal client layer to exit eco before applying setpoint
             payload["exit_eco"] = True
-
-        # climate.set_temperature may carry an hvac_mode; send it in the same write
-        # so "heat to 72" from an off thermostat turns heating on, not only the setpoint.
-        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None and (
-            nest_mode := _HVAC_MODE_BIDICT.inverse.get(hvac_mode)
-        ):
-            payload["hvac_mode"] = nest_mode.value
 
         if ATTR_TEMPERATURE in kwargs:
             payload["target_temperature"] = self._native_to_c(kwargs[ATTR_TEMPERATURE])
