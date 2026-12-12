@@ -8,7 +8,9 @@ import logging
 import os
 import shlex
 import tempfile
+import time
 from typing import cast, override
+import weakref
 
 from aiohttp import ClientError, web
 
@@ -43,6 +45,16 @@ _CLIP_VIEW_NAME = "api:nest_legacy:event_media:clip"
 # URL format for thumbnails
 _MEDIA_THUMBNAIL_URL_FORMAT = "/api/nest_legacy/event_media/{config_entry_id}/{serial_number}/{event_id}/thumbnail"
 _THUMBNAIL_VIEW_NAME = "api:nest_legacy:event_media:thumbnail"
+
+# Clips are cached briefly in memory because Safari and the iOS app open a
+# video with several byte-range requests; without a small cache each request
+# would download the whole recording from Google again.
+_CLIP_CACHE_MAX_ENTRIES = 3
+_CLIP_CACHE_MAX_BYTES = 50 * 1024 * 1024
+_CLIP_CACHE_TTL_SECONDS = 60.0
+_CLIP_STREAM_CHUNK_SIZE = 65536
+# Mirror the client's clip size cap for REST clips read into memory.
+_MAX_CLIP_BYTES = 200 * 1024 * 1024
 
 # Thumbnails of Protobuf camera events are taken from the first frame of the
 # recording with ffmpeg, so they are kept once made, and only a few are made at
@@ -92,11 +104,78 @@ class NestEventMediaView(HomeAssistantView):
         return cast(NestConfigEntry, entry), device
 
 
+def _parse_byte_range(range_header: str | None, total: int) -> tuple[int, int] | None:
+    """Parse a single HTTP byte Range header into an inclusive (start, end) pair.
+
+    Returns None when no Range header is present or when the header should be
+    ignored (non-bytes unit, multi-range, or malformed syntax) so the caller
+    responds with the full 200 representation. Raises 416 Range Not Satisfiable
+    for a syntactically valid bytes range that cannot be satisfied.
+    """
+    if not range_header:
+        return None
+    unit, sep, spec = range_header.strip().partition("=")
+    if not sep or unit.strip().lower() != "bytes":
+        return None
+    spec = spec.strip()
+    if "," in spec:
+        return None
+    start_str, dash, end_str = spec.partition("-")
+    if not dash or (not start_str and not end_str):
+        return None
+    if (start_str and not (start_str.isascii() and start_str.isdigit())) or (
+        end_str and not (end_str.isascii() and end_str.isdigit())
+    ):
+        return None
+
+    if total == 0:
+        raise web.HTTPRequestRangeNotSatisfiable(headers={"Content-Range": "bytes */0"})
+
+    if not start_str:
+        suffix = int(end_str)
+        if suffix == 0:
+            raise web.HTTPRequestRangeNotSatisfiable(
+                headers={"Content-Range": f"bytes */{total}"}
+            )
+        return max(0, total - suffix), total - 1
+
+    start = int(start_str)
+    end = int(end_str) if end_str else total - 1
+    if start >= total or start > end:
+        raise web.HTTPRequestRangeNotSatisfiable(
+            headers={"Content-Range": f"bytes */{total}"}
+        )
+    return start, min(end, total - 1)
+
+
 class NestEventClipView(NestEventMediaView):
-    """Provide a view to serve Nest event clips."""
+    """Provide a view to serve Nest event clips with HTTP byte-range support."""
 
     url = _MEDIA_CLIP_URL_FORMAT
     name = _CLIP_VIEW_NAME
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        """Initialize the clip view."""
+        super().__init__(hass)
+        self._clips: OrderedDict[tuple[str, str, str], tuple[float, bytes]] = (
+            OrderedDict()
+        )
+        self._clip_cache_bytes = 0
+        self._clip_locks: weakref.WeakValueDictionary[
+            tuple[str, str, str], asyncio.Lock
+        ] = weakref.WeakValueDictionary()
+
+    async def head(
+        self,
+        request: web.Request,
+        config_entry_id: str,
+        serial_number: str,
+        event_id: str,
+    ) -> web.StreamResponse:
+        """Serve headers for a Nest event clip."""
+        return await self._async_handle_clip_request(
+            request, config_entry_id, serial_number, event_id, head_only=True
+        )
 
     async def get(
         self,
@@ -106,50 +185,173 @@ class NestEventClipView(NestEventMediaView):
         event_id: str,
     ) -> web.StreamResponse:
         """Serve a Nest event clip."""
+        return await self._async_handle_clip_request(
+            request, config_entry_id, serial_number, event_id, head_only=False
+        )
+
+    async def _async_handle_clip_request(
+        self,
+        request: web.Request,
+        config_entry_id: str,
+        serial_number: str,
+        event_id: str,
+        *,
+        head_only: bool,
+    ) -> web.StreamResponse:
+        """Handle a GET or HEAD request for a Nest event clip."""
         entry, device = await self._handle_request(
             request, config_entry_id, serial_number
         )
         coordinator = entry.runtime_data
         try:
-            if coordinator.client.is_expired():
-                await coordinator.async_reauthenticate()
-            try:
-                return await self._async_stream_clip(
-                    request, coordinator, device, event_id
-                )
-            except NotAuthenticatedException:
-                # The token can be rejected before the session expires; the
-                # clip is only streamed once fully fetched, so retry once.
-                await coordinator.async_reauthenticate(force=True)
-                return await self._async_stream_clip(
-                    request, coordinator, device, event_id
-                )
+            clip = await self._async_get_clip(
+                config_entry_id, coordinator, device, event_id
+            )
         except (ClientError, TimeoutError, PynestException, HomeAssistantError) as err:
             _LOGGER.error("Error fetching event media clip: %r", err)
             raise web.HTTPInternalServerError from err
 
-    async def _async_stream_clip(
+        if clip is None:
+            raise web.HTTPNotFound
+
+        return await self._async_serve_clip(request, clip, head_only=head_only)
+
+    def _evict_expired_clips(self, now: float) -> None:
+        """Drop cached clips older than the TTL."""
+        expired = [
+            key
+            for key, (cached_at, _) in self._clips.items()
+            if now - cached_at > _CLIP_CACHE_TTL_SECONDS
+        ]
+        for key in expired:
+            _, evicted = self._clips.pop(key)
+            self._clip_cache_bytes -= len(evicted)
+
+    def _get_cached_clip(self, key: tuple[str, str, str]) -> bytes | None:
+        """Return a cached clip if present and fresh."""
+        now = time.monotonic()
+        self._evict_expired_clips(now)
+        entry = self._clips.get(key)
+        if entry is None:
+            return None
+        self._clips.move_to_end(key)
+        return entry[1]
+
+    def _cache_clip(self, key: tuple[str, str, str], data: bytes) -> None:
+        """Store a clip in the bounded LRU cache."""
+        now = time.monotonic()
+        self._evict_expired_clips(now)
+        if len(data) > _CLIP_CACHE_MAX_BYTES:
+            return
+        if (existing := self._clips.pop(key, None)) is not None:
+            self._clip_cache_bytes -= len(existing[1])
+        self._clips[key] = (now, data)
+        self._clip_cache_bytes += len(data)
+        while (
+            len(self._clips) > _CLIP_CACHE_MAX_ENTRIES
+            or self._clip_cache_bytes > _CLIP_CACHE_MAX_BYTES
+        ):
+            _, (_, evicted) = self._clips.popitem(last=False)
+            self._clip_cache_bytes -= len(evicted)
+
+    async def _async_get_clip(
         self,
-        request: web.Request,
+        config_entry_id: str,
         coordinator: NestCoordinator,
         device: NestCamera,
         event_id: str,
-    ) -> web.StreamResponse:
-        """Stream one event clip to the client."""
+    ) -> bytes | None:
+        """Return the clip bytes, reusing the cache and deduplicating fetches."""
+        key = (config_entry_id, device.object_key, event_id)
+        if (cached := self._get_cached_clip(key)) is not None:
+            return cached
+
+        lock = self._clip_locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._clip_locks[key] = lock
+
+        async with lock:
+            if (cached := self._get_cached_clip(key)) is not None:
+                return cached
+
+            if coordinator.client.is_expired():
+                await coordinator.async_reauthenticate()
+            try:
+                clip = await self._async_fetch_clip(coordinator, device, event_id)
+            except NotAuthenticatedException:
+                # The token can be rejected before the session expires; the
+                # clip is only served once fully fetched, so retry once.
+                await coordinator.async_reauthenticate(force=True)
+                clip = await self._async_fetch_clip(coordinator, device, event_id)
+
+            if clip is not None:
+                self._cache_clip(key, clip)
+            return clip
+
+    async def _async_fetch_clip(
+        self,
+        coordinator: NestCoordinator,
+        device: NestCamera,
+        event_id: str,
+    ) -> bytes | None:
+        """Download one event clip into memory, enforcing the clip size cap."""
         async with coordinator.client.async_get_camera_event_media_stream(
             device, event_id, format="mp4"
         ) as response:
             if not response:
-                raise web.HTTPNotFound
+                return None
+            buf = bytearray()
+            async for chunk in response.content.iter_chunked(_CLIP_STREAM_CHUNK_SIZE):
+                buf.extend(chunk)
+                if len(buf) > _MAX_CLIP_BYTES:
+                    _LOGGER.warning(
+                        "Event clip %s for %s exceeds %d bytes, skipping",
+                        event_id,
+                        device.object_key,
+                        _MAX_CLIP_BYTES,
+                    )
+                    return None
+            return bytes(buf)
 
-            stream = web.StreamResponse()
-            stream.content_type = "video/mp4"
-            await stream.prepare(request)
+    async def _async_serve_clip(
+        self,
+        request: web.Request,
+        data: bytes,
+        *,
+        head_only: bool,
+    ) -> web.StreamResponse:
+        """Write a full or byte-range response for a clip."""
+        total = len(data)
+        byte_range = (
+            None
+            if head_only
+            else _parse_byte_range(request.headers.get("Range"), total)
+        )
+        headers = {"Accept-Ranges": "bytes"}
+        if byte_range is None:
+            status = 200
+            start = 0
+            length = total
+        else:
+            start, end = byte_range
+            status = 206
+            length = end - start + 1
+            headers["Content-Range"] = f"bytes {start}-{end}/{total}"
 
-            async for chunk in response.content.iter_chunked(4096):
-                await stream.write(chunk)
+        stream = web.StreamResponse(status=status, headers=headers)
+        stream.content_type = "video/mp4"
+        stream.content_length = length
+        await stream.prepare(request)
 
-            return stream
+        if not head_only and length > 0:
+            view = memoryview(data)[start : start + length]
+            for offset in range(0, length, _CLIP_STREAM_CHUNK_SIZE):
+                await stream.write(
+                    bytes(view[offset : offset + _CLIP_STREAM_CHUNK_SIZE])
+                )
+
+        return stream
 
 
 class NestEventThumbnailView(NestEventMediaView):
