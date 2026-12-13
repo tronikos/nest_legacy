@@ -3,7 +3,7 @@
 # pytest-homeassistant pins Home Assistant and the pytest plugins core itself
 # uses, so a single pin keeps this repository in step with core's test harness.
 pytest-cov==7.1.0
-pytest-homeassistant==2026.11.1
+pytest-homeassistant==2026.12.0
 
 # Runtime requirements of the integration (see custom_components/nest_legacy/manifest.json)
 bidict>=0.23.1
@@ -16,8 +16,8 @@ ha-ffmpeg==3.2.2
 
 # Linting, matching .pre-commit-config.yaml
 mypy==2.4.1
-prek==0.5.10
-pylint==4.1.3
+prek==0.6.0
+pylint==4.1.5
 pylint-per-file-ignores==4.0.0
 # Home Assistant's pylint plugins are not published to PyPI; install them from core.
 pylint-homeassistant @ git+https://github.com/home-assistant/core.git@dev#subdirectory=packages/pylint-homeassistant
