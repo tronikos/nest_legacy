@@ -63,7 +63,7 @@
         "name": "Es necesario sustituir el filtro"
       },
       "heat_status": {
-        "name": "Calefacción"
+        "name": "Calor"
       },
       "humidity_test": {
         "name": "Prueba de humedad"
