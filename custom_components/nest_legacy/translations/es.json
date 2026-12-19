@@ -1,0 +1,482 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "La cuenta ya está configurada",
+      "reauth_successful": "La reautenticación se ha realizado correctamente",
+      "reconfigure_successful": "La reconfiguración se ha realizado correctamente",
+      "wrong_account": "Asegúrate de reconfigurar con la misma cuenta."
+    },
+    "error": {
+      "cannot_connect": "No se ha podido conectar",
+      "invalid_auth": "Autenticación no válida",
+      "invalid_cookies": "Las cookies no incluyen ninguna sesión iniciada en Google (`SID`, `__Secure-1PSID` o `__Secure-3PSID`). Copia el valor completo de la cabecera `Cookie` de la solicitud `iframerpc`. Si lo seleccionas a mano, puede quedar cortado; por eso, usa la opción «Copiar valor» del navegador.",
+      "invalid_issue_token": "El issue token debe ser la URL completa de la solicitud `iframerpc`. Empieza por `{issue_token_prefix}` y contiene `action=issueToken`.",
+      "unknown": "Error inesperado"
+    },
+    "step": {
+      "google_account": {
+        "data": {
+          "cookies": "Cookies",
+          "issue_token": "Issue token"
+        },
+        "description": "Inicia sesión en home.nest.com con Google en una ventana privada de Firefox, copia `issue_token` y `cookies` de la solicitud `iframerpc` y cierra la ventana sin cerrar sesión. Las credenciales de Chrome o Edge dejan de funcionar en pocas horas. Consulta las [instrucciones]({docs_url}).",
+        "title": "Autenticación de la cuenta de Google"
+      },
+      "nest_account": {
+        "data": {
+          "access_token": "Token de acceso"
+        },
+        "description": "Para obtener tu `access_token`, sigue las [instrucciones]({docs_url}) para cuentas Nest heredadas. Pégalo a continuación.",
+        "title": "Autenticación de la cuenta de Nest"
+      },
+      "user": {
+        "data": {
+          "account_type": "Tipo de cuenta",
+          "field_test": "Usar el entorno Field Test"
+        },
+        "description": "Selecciona el tipo de tu cuenta Nest.\n\n- **Google Account**: para cuentas migradas a Google o creadas después de agosto de 2019.\n- **Nest Account**: para cuentas Nest heredadas más antiguas y no migradas.\n\nSelecciona 'Field Test' si participas en el programa Google Field Test.",
+        "title": "Tipo de cuenta Nest"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "als_test": {
+        "name": "Prueba del sensor de luz ambiental"
+      },
+      "battery_health": {
+        "name": "Estado de salud de la batería"
+      },
+      "buzzer_test": {
+        "name": "Prueba del zumbador"
+      },
+      "co_status": {
+        "name": "Monóxido de carbono"
+      },
+      "co_test": {
+        "name": "Prueba de CO"
+      },
+      "eco_mode": {
+        "name": "Modo Eco"
+      },
+      "filter_replacement_needed": {
+        "name": "Es necesario sustituir el filtro"
+      },
+      "heat_status": {
+        "name": "Calefacción"
+      },
+      "humidity_test": {
+        "name": "Prueba de humedad"
+      },
+      "hushed": {
+        "name": "Alarma silenciada"
+      },
+      "led_test": {
+        "name": "Prueba de LED"
+      },
+      "line_power": {
+        "name": "Alimentación de red"
+      },
+      "occupancy": {
+        "name": "Ocupación"
+      },
+      "pir_test": {
+        "name": "Prueba de PIR"
+      },
+      "removed_from_base": {
+        "name": "Retirado de la base"
+      },
+      "smoke_status": {
+        "name": "Humo"
+      },
+      "smoke_test": {
+        "name": "Prueba de humo"
+      },
+      "speaker_test": {
+        "name": "Prueba del altavoz"
+      },
+      "tamper": {
+        "name": "Manipulación"
+      },
+      "temperature_test": {
+        "name": "Prueba del sensor de temperatura"
+      },
+      "wifi_test": {
+        "name": "Prueba de WiFi"
+      }
+    },
+    "event": {
+      "chime": {
+        "name": "Timbre",
+        "state_attributes": {
+          "event_type": {
+            "name": "Tipo de evento",
+            "state": {
+              "ring": "Timbrazo"
+            }
+          }
+        }
+      },
+      "motion": {
+        "name": "Movimiento",
+        "state_attributes": {
+          "event_type": {
+            "name": "Tipo de evento",
+            "state": {
+              "camera_animal": "Animal",
+              "camera_face": "Cara",
+              "camera_motion": "Movimiento",
+              "camera_package_delivered": "Paquete entregado",
+              "camera_package_retrieved": "Paquete recogido",
+              "camera_person": "Persona",
+              "camera_sound": "Sonido",
+              "camera_vehicle": "Vehículo"
+            }
+          }
+        }
+      }
+    },
+    "fan": {
+      "fan": {
+        "name": "Ventilador"
+      }
+    },
+    "lock": {
+      "lock": {
+        "name": "Cerradura"
+      }
+    },
+    "number": {
+      "auto_relock_duration": {
+        "name": "Duración del rebloqueo automático"
+      },
+      "dual_fuel_breakpoint": {
+        "name": "Temperatura de conmutación del sistema de doble combustible"
+      }
+    },
+    "select": {
+      "dual_fuel_breakpoint_override": {
+        "name": "Anulación de la temperatura de conmutación del sistema de doble combustible",
+        "state": {
+          "always_alternate_heat": "Siempre calefacción alternativa",
+          "never_alternate_heat": "Nunca calefacción alternativa",
+          "none": "Ninguna"
+        }
+      },
+      "home_away_mode": {
+        "name": "Modo",
+        "state": {
+          "away": "Fuera de casa",
+          "home": "En casa",
+          "sleep": "Dormir",
+          "vacation": "Vacaciones"
+        }
+      },
+      "night_light_brightness": {
+        "name": "Brillo de la luz nocturna",
+        "state": {
+          "high": "Alto",
+          "low": "Bajo",
+          "medium": "Medio"
+        }
+      }
+    },
+    "sensor": {
+      "backplate_temperature": {
+        "name": "Temperatura de la base de montaje"
+      },
+      "battery_level": {
+        "name": "Nivel de batería"
+      },
+      "battery_voltage": {
+        "name": "Tensión de la batería"
+      },
+      "co_previous_peak": {
+        "name": "Pico anterior de CO"
+      },
+      "fan_duration_config": {
+        "name": "Configuración de la duración del ventilador"
+      },
+      "fan_timer_timeout": {
+        "name": "Fin del temporizador del ventilador"
+      },
+      "filter_runtime": {
+        "name": "Tiempo de uso del filtro"
+      },
+      "humidity": {
+        "name": "Humedad"
+      },
+      "hvac_stage": {
+        "name": "Etapa de climatización",
+        "state": {
+          "alternate_heat_stage_1": "Calefacción alternativa, etapa 1",
+          "alternate_heat_stage_2": "Calefacción alternativa, etapa 2",
+          "auxiliary_heat": "Calefacción auxiliar",
+          "cool_stage_1": "Refrigeración, etapa 1",
+          "cool_stage_2": "Refrigeración, etapa 2",
+          "cool_stage_3": "Refrigeración, etapa 3",
+          "emergency_heat": "Calefacción de emergencia",
+          "heat_stage_1": "Calefacción, etapa 1",
+          "heat_stage_2": "Calefacción, etapa 2",
+          "heat_stage_3": "Calefacción, etapa 3",
+          "off": "Apagado"
+        }
+      },
+      "last_action": {
+        "name": "Última acción",
+        "state": {
+          "implicit": "Automática",
+          "keypad": "Teclado",
+          "physical": "Física",
+          "remote": "Remota",
+          "unknown": "Desconocida",
+          "voice": "Asistente de voz"
+        }
+      },
+      "last_audio_self_test": {
+        "name": "Última autoprueba de audio"
+      },
+      "last_manual_test": {
+        "name": "Última prueba manual"
+      },
+      "replace_by": {
+        "name": "Sustituir antes de"
+      },
+      "safety_critical_failures": {
+        "name": "Fallos críticos de seguridad"
+      },
+      "safety_warnings": {
+        "name": "Advertencias de seguridad"
+      },
+      "target_humidity": {
+        "name": "Humedad objetivo"
+      },
+      "temperature": {
+        "name": "Temperatura"
+      }
+    },
+    "switch": {
+      "active_sensor": {
+        "name": "Controlar el termostato"
+      },
+      "audio": {
+        "name": "Audio"
+      },
+      "auto_relock": {
+        "name": "Rebloqueo automático"
+      },
+      "camera_streaming": {
+        "name": "Transmisión"
+      },
+      "dehumidifier": {
+        "name": "Deshumidificador"
+      },
+      "heads_up": {
+        "name": "Aviso previo"
+      },
+      "home_away_assist": {
+        "name": "Home/Away Assist"
+      },
+      "humidifier": {
+        "name": "Humidificador"
+      },
+      "image_rotation": {
+        "name": "Rotación de imagen"
+      },
+      "indoor_chime": {
+        "name": "Timbre interior"
+      },
+      "night_vision": {
+        "name": "Visión nocturna"
+      },
+      "nightly_promise": {
+        "name": "Promesa nocturna"
+      },
+      "pathlight": {
+        "name": "Luz de paso"
+      },
+      "status_led": {
+        "name": "LED de estado"
+      },
+      "steam_check": {
+        "name": "Comprobación de vapor"
+      },
+      "temperature_lock": {
+        "name": "Bloqueo de temperatura"
+      },
+      "visitor_announcements": {
+        "name": "Anuncios de visitantes"
+      }
+    },
+    "water_heater": {
+      "heat_link": {
+        "state": {
+          "boost": "Boost",
+          "boost_1h": "Boost (1h)",
+          "boost_2h": "Boost (2h)",
+          "boost_30m": "Boost (30m)",
+          "off": "Apagado",
+          "schedule": "Programación"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "camera_snapshot_failed": {
+      "message": "Error al obtener una instantánea de {camera_name}."
+    },
+    "command_failed": {
+      "message": "Error al llamar a {method_name}."
+    },
+    "command_retry_failed": {
+      "message": "El reintento ha fallado tras volver a autenticar."
+    },
+    "config_entry_not_found": {
+      "message": "No se ha encontrado la entrada de configuración {config_entry_id}."
+    },
+    "device_not_found": {
+      "message": "No se ha encontrado el ID de dispositivo {device_id} en el registro."
+    },
+    "device_not_nest_legacy": {
+      "message": "El dispositivo {device_id} no es un dispositivo Nest Legacy."
+    },
+    "fan_not_supported": {
+      "message": "La entidad {entity_id} no admite ventilador."
+    },
+    "integration_not_ready": {
+      "message": "La integración Nest Legacy no está lista."
+    },
+    "multiple_config_entries": {
+      "message": "Se han encontrado varias integraciones Nest Legacy; especifica config_entry_id."
+    },
+    "no_config_entry": {
+      "message": "No se ha encontrado ninguna integración Nest Legacy."
+    },
+    "set_data_failed": {
+      "message": "Error al establecer los datos del dispositivo Nest {device_name}."
+    },
+    "unsupported_account_type": {
+      "message": "Tipo de cuenta no admitido en la entrada de configuración: {account_type}."
+    }
+  },
+  "options": {
+    "step": {
+      "user": {
+        "data": {
+          "event_poll_interval": "Intervalo de sondeo de eventos de cámara (segundos)"
+        },
+        "data_description": {
+          "event_poll_interval": "Frecuencia con la que se comprueban los eventos de cámara. Establécelo en 0 para desactivar el sondeo de eventos de cámara."
+        },
+        "sections": {
+          "protobuf": {
+            "data": {
+              "enable_protobuf_camera": "Cámaras (recomendado para cuentas de Google)",
+              "enable_protobuf_protect": "Dispositivos Protect (experimental)",
+              "enable_protobuf_structure": "Casa/estructura (experimental)"
+            },
+            "description": "Elige qué dispositivos usan el protocolo protobuf más reciente en lugar de la API REST heredada. No cambies estas opciones salvo que estés solucionando problemas.",
+            "name": "Selección de protocolo"
+          }
+        }
+      }
+    }
+  },
+  "selector": {
+    "days_of_week": {
+      "options": {
+        "friday": "Viernes",
+        "monday": "Lunes",
+        "saturday": "Sábado",
+        "sunday": "Domingo",
+        "thursday": "Jueves",
+        "tuesday": "Martes",
+        "wednesday": "Miércoles"
+      }
+    }
+  },
+  "services": {
+    "delete_user_schedule": {
+      "description": "Elimina la programación de acceso de un usuario en un dispositivo.",
+      "fields": {
+        "device_id": {
+          "description": "Cerradura de destino.",
+          "name": "Cerradura"
+        },
+        "user_id": {
+          "description": "ID del recurso de usuario o invitado (p. ej., `GUEST_1234`).",
+          "name": "ID de usuario"
+        }
+      },
+      "name": "Eliminar programación de usuario"
+    },
+    "get_user_schedule": {
+      "description": "Obtiene la programación de acceso de un usuario en un dispositivo.",
+      "fields": {
+        "device_id": {
+          "description": "Cerradura de destino.",
+          "name": "Cerradura"
+        },
+        "user_id": {
+          "description": "ID del recurso de usuario o invitado (p. ej., `GUEST_1234`).",
+          "name": "ID de usuario"
+        }
+      },
+      "name": "Obtener programación de usuario"
+    },
+    "list_guests": {
+      "description": "Muestra todos los invitados configurados en tus estructuras de Nest.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Entrada de configuración de la integración Nest Legacy.",
+          "name": "Entrada de configuración"
+        }
+      },
+      "name": "Listar invitados"
+    },
+    "set_fan_timer": {
+      "description": "Hace funcionar el ventilador durante un tiempo determinado.",
+      "fields": {
+        "duration": {
+          "description": "Tiempo durante el que debe funcionar el ventilador.",
+          "name": "Duración"
+        }
+      },
+      "name": "Configurar temporizador del ventilador"
+    },
+    "set_user_schedule": {
+      "description": "Establece la programación de acceso de un usuario en un dispositivo.",
+      "fields": {
+        "days_of_week": {
+          "description": "Días de la semana en que se permite el acceso.",
+          "name": "Días de la semana"
+        },
+        "device_id": {
+          "description": "Cerradura de destino.",
+          "name": "Cerradura"
+        },
+        "duration": {
+          "description": "Duración de la franja de acceso diaria.",
+          "name": "Duración"
+        },
+        "end_timebox": {
+          "description": "Fecha y hora en que caduca el acceso.",
+          "name": "Fecha y hora de fin"
+        },
+        "start_time": {
+          "description": "Hora del día en que empieza el acceso.",
+          "name": "Hora de inicio"
+        },
+        "start_timebox": {
+          "description": "Fecha y hora en que comienza el acceso.",
+          "name": "Fecha y hora de inicio"
+        },
+        "user_id": {
+          "description": "ID del recurso de usuario o invitado (p. ej., `GUEST_1234`).",
+          "name": "ID de usuario"
+        }
+      },
+      "name": "Establecer programación de usuario"
+    }
+  }
+}
