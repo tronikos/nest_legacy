@@ -1,0 +1,482 @@
+{
+  "config": {
+    "abort": {
+      "already_configured": "Kontua dagoeneko konfiguratuta dago",
+      "reauth_successful": "Berriro autentifikatu da",
+      "reconfigure_successful": "Berriro konfiguratu da",
+      "wrong_account": "Ziurtatu kontu berarekin konfiguratzen duzula berriro."
+    },
+    "error": {
+      "cannot_connect": "Ezin izan da konektatu",
+      "invalid_auth": "Autentifikazio baliogabea",
+      "invalid_cookies": "Cookieek ez dute Google-ko saio irekirik (`SID`, `__Secure-1PSID` edo `__Secure-3PSID`). Kopiatu `iframerpc` eskaerako `Cookie` goiburuaren balio osoa. Eskuz hautatuz gero, moztuta gera daiteke; beraz, erabili nabigatzailearen «Kopiatu balioa» aukera.",
+      "invalid_issue_token": "Issue tokenak `iframerpc` eskaeraren URL osoa izan behar du. `{issue_token_prefix}` aurrizkiarekin hasten da eta `action=issueToken` dauka.",
+      "unknown": "Ustekabeko errorea"
+    },
+    "step": {
+      "google_account": {
+        "data": {
+          "cookies": "Cookieak",
+          "issue_token": "Issue token"
+        },
+        "description": "Hasi saioa home.nest.com webgunean Google-rekin Firefox-eko leiho pribatu batean, kopiatu `issue_token` eta `cookies` balioak `iframerpc` eskaeratik, eta itxi leihoa saioa amaitu gabe. Chrome edo Edge nabigatzaileetako kredentzialek ordu gutxiren buruan uzten diote funtzionatzeari. Ikus [jarraibideak]({docs_url}).",
+        "title": "Google kontuaren autentifikazioa"
+      },
+      "nest_account": {
+        "data": {
+          "access_token": "Sarbide-tokena"
+        },
+        "description": "Zure `access_token` lortzeko, jarraitu Nest kontu zaharretarako [jarraibideak]({docs_url}). Itsatsi behean.",
+        "title": "Nest kontuaren autentifikazioa"
+      },
+      "user": {
+        "data": {
+          "account_type": "Kontu mota",
+          "field_test": "Erabili Field Test ingurunea"
+        },
+        "description": "Hautatu zure Nest kontu mota.\n\n- **Google Account**: Google-ra migratutako kontuetarako edo 2019ko abuztuaren ondoren sortutakoetarako.\n- **Nest Account**: migratu gabeko Nest kontu zaharretarako.\n\nHautatu 'Field Test' Google Field Test programako parte bazara.",
+        "title": "Nest kontu mota"
+      }
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "als_test": {
+        "name": "Giro-argiaren sentsorearen proba"
+      },
+      "battery_health": {
+        "name": "Bateriaren osasun-egoera"
+      },
+      "buzzer_test": {
+        "name": "Burrunbagailuaren proba"
+      },
+      "co_status": {
+        "name": "Karbono monoxidoa"
+      },
+      "co_test": {
+        "name": "CO proba"
+      },
+      "eco_mode": {
+        "name": "Eco modua"
+      },
+      "filter_replacement_needed": {
+        "name": "Iragazkia ordeztu behar da"
+      },
+      "heat_status": {
+        "name": "Berokuntza"
+      },
+      "humidity_test": {
+        "name": "Hezetasun-proba"
+      },
+      "hushed": {
+        "name": "Alarma isilarazita"
+      },
+      "led_test": {
+        "name": "LED proba"
+      },
+      "line_power": {
+        "name": "Sareko elikadura"
+      },
+      "occupancy": {
+        "name": "Okupazioa"
+      },
+      "pir_test": {
+        "name": "PIR proba"
+      },
+      "removed_from_base": {
+        "name": "Oinarritik kenduta"
+      },
+      "smoke_status": {
+        "name": "Kea"
+      },
+      "smoke_test": {
+        "name": "Ke-proba"
+      },
+      "speaker_test": {
+        "name": "Bozgorailuaren proba"
+      },
+      "tamper": {
+        "name": "Manipulazioa"
+      },
+      "temperature_test": {
+        "name": "Tenperatura-sentsorearen proba"
+      },
+      "wifi_test": {
+        "name": "WiFi proba"
+      }
+    },
+    "event": {
+      "chime": {
+        "name": "Txirrina",
+        "state_attributes": {
+          "event_type": {
+            "name": "Gertaera mota",
+            "state": {
+              "ring": "Txirrin-hotsa"
+            }
+          }
+        }
+      },
+      "motion": {
+        "name": "Mugimendua",
+        "state_attributes": {
+          "event_type": {
+            "name": "Gertaera mota",
+            "state": {
+              "camera_animal": "Animalia",
+              "camera_face": "Aurpegia",
+              "camera_motion": "Mugimendua",
+              "camera_package_delivered": "Paketea entregatuta",
+              "camera_package_retrieved": "Paketea jasota",
+              "camera_person": "Pertsona",
+              "camera_sound": "Soinua",
+              "camera_vehicle": "Ibilgailua"
+            }
+          }
+        }
+      }
+    },
+    "fan": {
+      "fan": {
+        "name": "Haizagailua"
+      }
+    },
+    "lock": {
+      "lock": {
+        "name": "Sarraila"
+      }
+    },
+    "number": {
+      "auto_relock_duration": {
+        "name": "Berriro blokeatze automatikoaren iraupena"
+      },
+      "dual_fuel_breakpoint": {
+        "name": "Erregai bikoitzeko berokuntzaren aldaketa-tenperatura"
+      }
+    },
+    "select": {
+      "dual_fuel_breakpoint_override": {
+        "name": "Erregai bikoitzeko berokuntzaren aldaketa-tenperatura gainidaztea",
+        "state": {
+          "always_alternate_heat": "Beti berokuntza alternatiboa",
+          "never_alternate_heat": "Inoiz ez berokuntza alternatiboa",
+          "none": "Bat ere ez"
+        }
+      },
+      "home_away_mode": {
+        "name": "Modua",
+        "state": {
+          "away": "Kanpoan",
+          "home": "Etxean",
+          "sleep": "Lo",
+          "vacation": "Oporrak"
+        }
+      },
+      "night_light_brightness": {
+        "name": "Gaueko argiaren distira",
+        "state": {
+          "high": "Altua",
+          "low": "Baxua",
+          "medium": "Ertaina"
+        }
+      }
+    },
+    "sensor": {
+      "backplate_temperature": {
+        "name": "Muntaketa-oinarriaren tenperatura"
+      },
+      "battery_level": {
+        "name": "Bateria-maila"
+      },
+      "battery_voltage": {
+        "name": "Bateriaren tentsioa"
+      },
+      "co_previous_peak": {
+        "name": "COaren aurreko gailurra"
+      },
+      "fan_duration_config": {
+        "name": "Haizagailuaren iraupenaren konfigurazioa"
+      },
+      "fan_timer_timeout": {
+        "name": "Haizagailu-tenporizadorearen amaiera"
+      },
+      "filter_runtime": {
+        "name": "Iragazkiaren erabilera-denbora"
+      },
+      "humidity": {
+        "name": "Hezetasuna"
+      },
+      "hvac_stage": {
+        "name": "Klimatizazio-etapa",
+        "state": {
+          "alternate_heat_stage_1": "Berokuntza alternatiboa, 1. etapa",
+          "alternate_heat_stage_2": "Berokuntza alternatiboa, 2. etapa",
+          "auxiliary_heat": "Berokuntza osagarria",
+          "cool_stage_1": "Hoztea, 1. etapa",
+          "cool_stage_2": "Hoztea, 2. etapa",
+          "cool_stage_3": "Hoztea, 3. etapa",
+          "emergency_heat": "Larrialdiko berokuntza",
+          "heat_stage_1": "Berokuntza, 1. etapa",
+          "heat_stage_2": "Berokuntza, 2. etapa",
+          "heat_stage_3": "Berokuntza, 3. etapa",
+          "off": "Itzalita"
+        }
+      },
+      "last_action": {
+        "name": "Azken ekintza",
+        "state": {
+          "implicit": "Automatikoa",
+          "keypad": "Teklatua",
+          "physical": "Fisikoa",
+          "remote": "Urrunekoa",
+          "unknown": "Ezezaguna",
+          "voice": "Ahots-laguntzailea"
+        }
+      },
+      "last_audio_self_test": {
+        "name": "Azken audio-autoproba"
+      },
+      "last_manual_test": {
+        "name": "Azken eskuzko proba"
+      },
+      "replace_by": {
+        "name": "Ordezteko epea"
+      },
+      "safety_critical_failures": {
+        "name": "Segurtasun-hutsegite kritikoak"
+      },
+      "safety_warnings": {
+        "name": "Segurtasun-abisuak"
+      },
+      "target_humidity": {
+        "name": "Xede-hezetasuna"
+      },
+      "temperature": {
+        "name": "Tenperatura"
+      }
+    },
+    "switch": {
+      "active_sensor": {
+        "name": "Termostatoa kontrolatu"
+      },
+      "audio": {
+        "name": "Audioa"
+      },
+      "auto_relock": {
+        "name": "Berriro blokeatze automatikoa"
+      },
+      "camera_streaming": {
+        "name": "Transmisioa"
+      },
+      "dehumidifier": {
+        "name": "Deshezegailua"
+      },
+      "heads_up": {
+        "name": "Aurreabisua"
+      },
+      "home_away_assist": {
+        "name": "Home/Away Assist"
+      },
+      "humidifier": {
+        "name": "Hezegailua"
+      },
+      "image_rotation": {
+        "name": "Irudiaren biraketa"
+      },
+      "indoor_chime": {
+        "name": "Barruko txirrina"
+      },
+      "night_vision": {
+        "name": "Gaueko ikusmena"
+      },
+      "nightly_promise": {
+        "name": "Gaueko promesa"
+      },
+      "pathlight": {
+        "name": "Pasabide-argia"
+      },
+      "status_led": {
+        "name": "Egoera-LEDa"
+      },
+      "steam_check": {
+        "name": "Lurrun-egiaztapena"
+      },
+      "temperature_lock": {
+        "name": "Tenperatura-blokeoa"
+      },
+      "visitor_announcements": {
+        "name": "Bisitarien iragarpenak"
+      }
+    },
+    "water_heater": {
+      "heat_link": {
+        "state": {
+          "boost": "Boost",
+          "boost_1h": "Boost (1h)",
+          "boost_2h": "Boost (2h)",
+          "boost_30m": "Boost (30m)",
+          "off": "Itzalita",
+          "schedule": "Programazioa"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "camera_snapshot_failed": {
+      "message": "Errore bat gertatu da {camera_name} kameratik argazki bat eskuratzean."
+    },
+    "command_failed": {
+      "message": "Errore bat gertatu da {method_name} metodoari deitzean."
+    },
+    "command_retry_failed": {
+      "message": "Berriro saiatzeak huts egin du berriro autentifikatu ondoren."
+    },
+    "config_entry_not_found": {
+      "message": "Ez da aurkitu {config_entry_id} konfigurazio-sarrera."
+    },
+    "device_not_found": {
+      "message": "Ez da aurkitu {device_id} gailu-IDa erregistroan."
+    },
+    "device_not_nest_legacy": {
+      "message": "{device_id} gailua ez da Nest Legacy gailu bat."
+    },
+    "fan_not_supported": {
+      "message": "{entity_id} entitateak ez du haizagailurik onartzen."
+    },
+    "integration_not_ready": {
+      "message": "Nest Legacy integrazioa ez dago prest."
+    },
+    "multiple_config_entries": {
+      "message": "Nest Legacy integrazio bat baino gehiago aurkitu dira; zehaztu config_entry_id."
+    },
+    "no_config_entry": {
+      "message": "Ez da Nest Legacy integraziorik aurkitu."
+    },
+    "set_data_failed": {
+      "message": "Errore bat gertatu da {device_name} Nest gailuaren datuak ezartzean."
+    },
+    "unsupported_account_type": {
+      "message": "Konfigurazio-sarrerako kontu mota ez da onartzen: {account_type}."
+    }
+  },
+  "options": {
+    "step": {
+      "user": {
+        "data": {
+          "event_poll_interval": "Kamera-gertaeren galdeketa-tartea (segundoak)"
+        },
+        "data_description": {
+          "event_poll_interval": "Kamera-gertaerak zenbatero egiaztatu. Ezarri 0 kamera-gertaeren galdeketa desgaitzeko."
+        },
+        "sections": {
+          "protobuf": {
+            "data": {
+              "enable_protobuf_camera": "Kamerak (Google kontuetarako gomendatua)",
+              "enable_protobuf_protect": "Protect gailuak (esperimentala)",
+              "enable_protobuf_structure": "Etxea/egitura (esperimentala)"
+            },
+            "description": "Aukeratu zein gailuk erabiltzen duten protobuf protokolo berriagoa REST API zaharraren ordez. Ez aldatu aukera hauek arazoak konpontzen ari ez bazara.",
+            "name": "Protokoloaren hautaketa"
+          }
+        }
+      }
+    }
+  },
+  "selector": {
+    "days_of_week": {
+      "options": {
+        "friday": "Ostirala",
+        "monday": "Astelehena",
+        "saturday": "Larunbata",
+        "sunday": "Igandea",
+        "thursday": "Osteguna",
+        "tuesday": "Asteartea",
+        "wednesday": "Asteazkena"
+      }
+    }
+  },
+  "services": {
+    "delete_user_schedule": {
+      "description": "Erabiltzaile baten sarbide-programazioa ezabatzen du gailu batean.",
+      "fields": {
+        "device_id": {
+          "description": "Helburuko sarraila.",
+          "name": "Sarraila"
+        },
+        "user_id": {
+          "description": "Erabiltzailearen edo gonbidatuaren baliabide-IDa (adib. `GUEST_1234`).",
+          "name": "Erabiltzailearen IDa"
+        }
+      },
+      "name": "Ezabatu erabiltzailearen programazioa"
+    },
+    "get_user_schedule": {
+      "description": "Erabiltzaile baten sarbide-programazioa lortzen du gailu batean.",
+      "fields": {
+        "device_id": {
+          "description": "Helburuko sarraila.",
+          "name": "Sarraila"
+        },
+        "user_id": {
+          "description": "Erabiltzailearen edo gonbidatuaren baliabide-IDa (adib. `GUEST_1234`).",
+          "name": "Erabiltzailearen IDa"
+        }
+      },
+      "name": "Lortu erabiltzailearen programazioa"
+    },
+    "list_guests": {
+      "description": "Zure Nest egituretan konfiguratutako gonbidatu guztiak zerrendatzen ditu.",
+      "fields": {
+        "config_entry_id": {
+          "description": "Nest Legacy integrazioaren konfigurazio-sarrera.",
+          "name": "Konfigurazio-sarrera"
+        }
+      },
+      "name": "Zerrendatu gonbidatuak"
+    },
+    "set_fan_timer": {
+      "description": "Haizagailua denbora jakin batez martxan jartzen du.",
+      "fields": {
+        "duration": {
+          "description": "Haizagailuak zenbat denboraz egon behar duen martxan.",
+          "name": "Iraupena"
+        }
+      },
+      "name": "Ezarri haizagailuaren tenporizadorea"
+    },
+    "set_user_schedule": {
+      "description": "Erabiltzaile baten sarbide-programazioa ezartzen du gailu batean.",
+      "fields": {
+        "days_of_week": {
+          "description": "Sarbidea baimenduta dagoen asteko egunak.",
+          "name": "Asteko egunak"
+        },
+        "device_id": {
+          "description": "Helburuko sarraila.",
+          "name": "Sarraila"
+        },
+        "duration": {
+          "description": "Eguneko sarbide-tartearen iraupena.",
+          "name": "Iraupena"
+        },
+        "end_timebox": {
+          "description": "Sarbidea iraungitzen den data eta ordua.",
+          "name": "Amaiera-data/ordua"
+        },
+        "start_time": {
+          "description": "Sarbidea hasten den eguneko ordua.",
+          "name": "Hasiera-ordua"
+        },
+        "start_timebox": {
+          "description": "Sarbidea hasten den data eta ordua.",
+          "name": "Hasiera-data/ordua"
+        },
+        "user_id": {
+          "description": "Erabiltzailearen edo gonbidatuaren baliabide-IDa (adib. `GUEST_1234`).",
+          "name": "Erabiltzailearen IDa"
+        }
+      },
+      "name": "Ezarri erabiltzailearen programazioa"
+    }
+  }
+}
