@@ -34,7 +34,7 @@
                     "account_type": "Hesap türü",
                     "field_test": "Field Test ortamını kullan"
                 },
-                "description": "Nest hesap türünüzü seçin.\n\n- **Google Hesabı**: Google'a taşınmış veya Ağustos 2019 sonrasında oluşturulmuş hesaplar için.\n- **Nest Hesabı**: Daha eski, taşınmamış eski Nest hesapları için.\n\nGoogle Field Test programındaysanız 'Field Test' seçeneğini işaretleyin.",
+                "description": "Nest hesap türünüzü seçin.\n\n- **Google Account**: Google'a taşınmış veya Ağustos 2019 sonrasında oluşturulmuş hesaplar için.\n- **Nest Account**: Daha eski, taşınmamış Nest hesapları için.\n\nGoogle Field Test programındaysanız 'Field Test' seçeneğini işaretleyin.",
                 "title": "Nest hesap türü"
             }
         }
@@ -63,7 +63,7 @@
                 "name": "Filtre değişimi gerekli"
             },
             "heat_status": {
-                "name": "Isıtma"
+                "name": "Isı"
             },
             "humidity_test": {
                 "name": "Nem testi"
@@ -158,8 +158,8 @@
             "dual_fuel_breakpoint_override": {
                 "name": "Çift yakıt geçiş noktası geçersiz kılma",
                 "state": {
-                    "always_alternate_heat": "Her zaman yedek ısıtma",
-                    "never_alternate_heat": "Hiçbir zaman yedek ısıtma",
+                    "always_alternate_heat": "Her zaman yedek ısıtma kullan",
+                    "never_alternate_heat": "Hiçbir zaman yedek ısıtma kullanma",
                     "none": "Yok"
                 }
             },
@@ -257,7 +257,7 @@
         },
         "switch": {
             "active_sensor": {
-                "name": "Termostatı denetle"
+                "name": "Termostatı kontrol et"
             },
             "audio": {
                 "name": "Ses"
@@ -405,7 +405,7 @@
                 },
                 "user_id": {
                     "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
-                    "name": "Kullanıcı Kimliği"
+                    "name": "Kullanıcı kimliği"
                 }
             },
             "name": "Kullanıcı programını sil"
@@ -419,7 +419,7 @@
                 },
                 "user_id": {
                     "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
-                    "name": "Kullanıcı Kimliği"
+                    "name": "Kullanıcı kimliği"
                 }
             },
             "name": "Kullanıcı programını getir"
@@ -464,7 +464,7 @@
                     "name": "Bitiş tarihi/saati"
                 },
                 "start_time": {
-                    "description": "Erişimin başlayacağı gün saati.",
+                    "description": "Erişimin başlayacağı günün saati.",
                     "name": "Başlangıç saati"
                 },
                 "start_timebox": {
@@ -473,7 +473,7 @@
                 },
                 "user_id": {
                     "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
-                    "name": "Kullanıcı Kimliği"
+                    "name": "Kullanıcı kimliği"
                 }
             },
             "name": "Kullanıcı programını ayarla"
