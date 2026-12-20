@@ -1,0 +1,482 @@
+{
+    "config": {
+        "abort": {
+            "already_configured": "Hesap zaten yapılandırılmış",
+            "reauth_successful": "Yeniden kimlik doğrulama başarılı oldu",
+            "reconfigure_successful": "Yeniden yapılandırma başarılı oldu",
+            "wrong_account": "Lütfen aynı hesap üzerinden yeniden yapılandırma yaptığınızdan emin olun."
+        },
+        "error": {
+            "cannot_connect": "Bağlanılamadı",
+            "invalid_auth": "Geçersiz kimlik doğrulama",
+            "invalid_cookies": "Çerezler bir Google oturumu (`SID`, `__Secure-1PSID` veya `__Secure-3PSID`) içermiyor. `iframerpc` isteğinin tüm `Cookie` istek üstbilgisi değerini kopyalayın. Elle seçmek değeri kesebilir; bu yüzden tarayıcınızın Değeri Kopyala seçeneğini kullanın.",
+            "invalid_issue_token": "Issue belirteci `iframerpc` isteğinin tam URL'si olmalıdır. `{issue_token_prefix}` ile başlar ve `action=issueToken` içerir.",
+            "unknown": "Beklenmeyen hata"
+        },
+        "step": {
+            "google_account": {
+                "data": {
+                    "cookies": "Çerezler",
+                    "issue_token": "Issue belirteci"
+                },
+                "description": "Bir Firefox gizli penceresinde Google ile home.nest.com adresinde oturum açın, `iframerpc` isteğinden `issue_token` ve `cookies` değerlerini kopyalayın, ardından oturumu kapatmadan pencereyi kapatın. Chrome veya Edge üzerinden alınan kimlik bilgileri birkaç saat içinde çalışmayı durdurur. [Yönergelere]({docs_url}) bakın.",
+                "title": "Google hesabı kimlik doğrulaması"
+            },
+            "nest_account": {
+                "data": {
+                    "access_token": "Erişim belirteci"
+                },
+                "description": "`access_token` değerinizi almak için eski Nest hesaplarına yönelik [yönergeleri]({docs_url}) izleyin ve aşağıya yapıştırın.",
+                "title": "Nest hesabı kimlik doğrulaması"
+            },
+            "user": {
+                "data": {
+                    "account_type": "Hesap türü",
+                    "field_test": "Field Test ortamını kullan"
+                },
+                "description": "Nest hesap türünüzü seçin.\n\n- **Google Hesabı**: Google'a taşınmış veya Ağustos 2019 sonrasında oluşturulmuş hesaplar için.\n- **Nest Hesabı**: Daha eski, taşınmamış eski Nest hesapları için.\n\nGoogle Field Test programındaysanız 'Field Test' seçeneğini işaretleyin.",
+                "title": "Nest hesap türü"
+            }
+        }
+    },
+    "entity": {
+        "binary_sensor": {
+            "als_test": {
+                "name": "Ortam ışığı sensörü testi"
+            },
+            "battery_health": {
+                "name": "Pil sağlığı"
+            },
+            "buzzer_test": {
+                "name": "Uyarı sesi testi"
+            },
+            "co_status": {
+                "name": "Karbon monoksit"
+            },
+            "co_test": {
+                "name": "CO testi"
+            },
+            "eco_mode": {
+                "name": "Eko modu"
+            },
+            "filter_replacement_needed": {
+                "name": "Filtre değişimi gerekli"
+            },
+            "heat_status": {
+                "name": "Isıtma"
+            },
+            "humidity_test": {
+                "name": "Nem testi"
+            },
+            "hushed": {
+                "name": "Alarm susturuldu"
+            },
+            "led_test": {
+                "name": "LED testi"
+            },
+            "line_power": {
+                "name": "Şebeke gücü"
+            },
+            "occupancy": {
+                "name": "Doluluk"
+            },
+            "pir_test": {
+                "name": "PIR testi"
+            },
+            "removed_from_base": {
+                "name": "Tabandan çıkarıldı"
+            },
+            "smoke_status": {
+                "name": "Duman"
+            },
+            "smoke_test": {
+                "name": "Duman testi"
+            },
+            "speaker_test": {
+                "name": "Hoparlör testi"
+            },
+            "tamper": {
+                "name": "Kurcalama"
+            },
+            "temperature_test": {
+                "name": "Sıcaklık sensörü testi"
+            },
+            "wifi_test": {
+                "name": "Wi-Fi testi"
+            }
+        },
+        "event": {
+            "chime": {
+                "name": "Zil",
+                "state_attributes": {
+                    "event_type": {
+                        "name": "Olay türü",
+                        "state": {
+                            "ring": "Çalma"
+                        }
+                    }
+                }
+            },
+            "motion": {
+                "name": "Hareket",
+                "state_attributes": {
+                    "event_type": {
+                        "name": "Olay türü",
+                        "state": {
+                            "camera_animal": "Hayvan",
+                            "camera_face": "Yüz",
+                            "camera_motion": "Hareket",
+                            "camera_package_delivered": "Paket teslim edildi",
+                            "camera_package_retrieved": "Paket alındı",
+                            "camera_person": "Kişi",
+                            "camera_sound": "Ses",
+                            "camera_vehicle": "Araç"
+                        }
+                    }
+                }
+            }
+        },
+        "fan": {
+            "fan": {
+                "name": "Fan"
+            }
+        },
+        "lock": {
+            "lock": {
+                "name": "Kilit"
+            }
+        },
+        "number": {
+            "auto_relock_duration": {
+                "name": "Otomatik yeniden kilitleme süresi"
+            },
+            "dual_fuel_breakpoint": {
+                "name": "Çift yakıt geçiş noktası"
+            }
+        },
+        "select": {
+            "dual_fuel_breakpoint_override": {
+                "name": "Çift yakıt geçiş noktası geçersiz kılma",
+                "state": {
+                    "always_alternate_heat": "Her zaman yedek ısıtma",
+                    "never_alternate_heat": "Hiçbir zaman yedek ısıtma",
+                    "none": "Yok"
+                }
+            },
+            "home_away_mode": {
+                "name": "Mod",
+                "state": {
+                    "away": "Uzakta",
+                    "home": "Evde",
+                    "sleep": "Uyku",
+                    "vacation": "Tatil"
+                }
+            },
+            "night_light_brightness": {
+                "name": "Gece lambası parlaklığı",
+                "state": {
+                    "high": "Yüksek",
+                    "low": "Düşük",
+                    "medium": "Orta"
+                }
+            }
+        },
+        "sensor": {
+            "backplate_temperature": {
+                "name": "Arka plaka sıcaklığı"
+            },
+            "battery_level": {
+                "name": "Pil düzeyi"
+            },
+            "battery_voltage": {
+                "name": "Pil gerilimi"
+            },
+            "co_previous_peak": {
+                "name": "Önceki CO zirvesi"
+            },
+            "fan_duration_config": {
+                "name": "Fan süresi yapılandırması"
+            },
+            "fan_timer_timeout": {
+                "name": "Fan zamanlayıcısı bitişi"
+            },
+            "filter_runtime": {
+                "name": "Filtre çalışma süresi"
+            },
+            "humidity": {
+                "name": "Nem"
+            },
+            "hvac_stage": {
+                "name": "HVAC kademesi",
+                "state": {
+                    "alternate_heat_stage_1": "Yedek ısıtma kademe 1",
+                    "alternate_heat_stage_2": "Yedek ısıtma kademe 2",
+                    "auxiliary_heat": "Yardımcı ısıtma",
+                    "cool_stage_1": "Soğutma kademe 1",
+                    "cool_stage_2": "Soğutma kademe 2",
+                    "cool_stage_3": "Soğutma kademe 3",
+                    "emergency_heat": "Acil durum ısıtması",
+                    "heat_stage_1": "Isıtma kademe 1",
+                    "heat_stage_2": "Isıtma kademe 2",
+                    "heat_stage_3": "Isıtma kademe 3",
+                    "off": "Kapalı"
+                }
+            },
+            "last_action": {
+                "name": "Son eylem",
+                "state": {
+                    "implicit": "Otomatik",
+                    "keypad": "Tuş takımı",
+                    "physical": "Fiziksel",
+                    "remote": "Uzaktan",
+                    "unknown": "Bilinmiyor",
+                    "voice": "Sesli asistan"
+                }
+            },
+            "last_audio_self_test": {
+                "name": "Son sesli öz test"
+            },
+            "last_manual_test": {
+                "name": "Son elle test"
+            },
+            "replace_by": {
+                "name": "Değişim tarihi"
+            },
+            "safety_critical_failures": {
+                "name": "Kritik güvenlik arızaları"
+            },
+            "safety_warnings": {
+                "name": "Güvenlik uyarıları"
+            },
+            "target_humidity": {
+                "name": "Hedef nem"
+            },
+            "temperature": {
+                "name": "Sıcaklık"
+            }
+        },
+        "switch": {
+            "active_sensor": {
+                "name": "Termostatı denetle"
+            },
+            "audio": {
+                "name": "Ses"
+            },
+            "auto_relock": {
+                "name": "Otomatik yeniden kilitleme"
+            },
+            "camera_streaming": {
+                "name": "Yayın"
+            },
+            "dehumidifier": {
+                "name": "Nem alma cihazı"
+            },
+            "heads_up": {
+                "name": "Ön uyarı"
+            },
+            "home_away_assist": {
+                "name": "Evde/Uzakta Yardımcısı"
+            },
+            "humidifier": {
+                "name": "Nemlendirici"
+            },
+            "image_rotation": {
+                "name": "Görüntü döndürme"
+            },
+            "indoor_chime": {
+                "name": "İç mekan zili"
+            },
+            "night_vision": {
+                "name": "Gece görüşü"
+            },
+            "nightly_promise": {
+                "name": "Gece güvencesi"
+            },
+            "pathlight": {
+                "name": "Yol ışığı"
+            },
+            "status_led": {
+                "name": "Durum LED'i"
+            },
+            "steam_check": {
+                "name": "Buhar denetimi"
+            },
+            "temperature_lock": {
+                "name": "Sıcaklık kilidi"
+            },
+            "visitor_announcements": {
+                "name": "Ziyaretçi duyuruları"
+            }
+        },
+        "water_heater": {
+            "heat_link": {
+                "state": {
+                    "boost": "Hızlı ısıtma",
+                    "boost_1h": "Hızlı ısıtma (1 sa)",
+                    "boost_2h": "Hızlı ısıtma (2 sa)",
+                    "boost_30m": "Hızlı ısıtma (30 dk)",
+                    "off": "Kapalı",
+                    "schedule": "Program"
+                }
+            }
+        }
+    },
+    "exceptions": {
+        "camera_snapshot_failed": {
+            "message": "{camera_name} kamerasından anlık görüntü alınırken hata oluştu."
+        },
+        "command_failed": {
+            "message": "{method_name} çağrılırken hata oluştu."
+        },
+        "command_retry_failed": {
+            "message": "Yeniden kimlik doğrulama sonrasında yeniden deneme başarısız oldu."
+        },
+        "config_entry_not_found": {
+            "message": "{config_entry_id} yapılandırma girdisi bulunamadı."
+        },
+        "device_not_found": {
+            "message": "{device_id} cihaz kimliği kayıt defterinde bulunamadı."
+        },
+        "device_not_nest_legacy": {
+            "message": "{device_id} cihazı bir Nest Legacy cihazı değil."
+        },
+        "fan_not_supported": {
+            "message": "{entity_id} varlığı fanı desteklemiyor."
+        },
+        "integration_not_ready": {
+            "message": "Nest Legacy entegrasyonu hazır değil."
+        },
+        "multiple_config_entries": {
+            "message": "Birden fazla Nest Legacy entegrasyonu bulundu, lütfen config_entry_id belirtin."
+        },
+        "no_config_entry": {
+            "message": "Nest Legacy entegrasyonu bulunamadı."
+        },
+        "set_data_failed": {
+            "message": "{device_name} Nest cihazı için veri ayarlanırken hata oluştu."
+        },
+        "unsupported_account_type": {
+            "message": "Yapılandırma girdisinde desteklenmeyen hesap türü: {account_type}."
+        }
+    },
+    "options": {
+        "step": {
+            "user": {
+                "data": {
+                    "event_poll_interval": "Kamera olay yoklama aralığı (saniye)"
+                },
+                "data_description": {
+                    "event_poll_interval": "Kamera olaylarının ne sıklıkla kontrol edileceği. Kamera olay yoklamasını devre dışı bırakmak için 0 girin."
+                },
+                "sections": {
+                    "protobuf": {
+                        "data": {
+                            "enable_protobuf_camera": "Kameralar (Google hesapları için önerilen)",
+                            "enable_protobuf_protect": "Protect cihazları (deneysel)",
+                            "enable_protobuf_structure": "Ev/yapı (deneysel)"
+                        },
+                        "description": "Eski REST API yerine daha yeni protobuf protokolünü kullanacak cihazları seçin. Sorun gidermiyorsanız bunları değiştirmeyin.",
+                        "name": "Protokol seçimi"
+                    }
+                }
+            }
+        }
+    },
+    "selector": {
+        "days_of_week": {
+            "options": {
+                "friday": "Cuma",
+                "monday": "Pazartesi",
+                "saturday": "Cumartesi",
+                "sunday": "Pazar",
+                "thursday": "Perşembe",
+                "tuesday": "Salı",
+                "wednesday": "Çarşamba"
+            }
+        }
+    },
+    "services": {
+        "delete_user_schedule": {
+            "description": "Bir cihazdaki kullanıcı için erişim programını siler.",
+            "fields": {
+                "device_id": {
+                    "description": "Hedeflenecek kilit cihazı.",
+                    "name": "Kilit"
+                },
+                "user_id": {
+                    "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
+                    "name": "Kullanıcı Kimliği"
+                }
+            },
+            "name": "Kullanıcı programını sil"
+        },
+        "get_user_schedule": {
+            "description": "Bir cihazdaki kullanıcı için erişim programını getirir.",
+            "fields": {
+                "device_id": {
+                    "description": "Hedeflenecek kilit cihazı.",
+                    "name": "Kilit"
+                },
+                "user_id": {
+                    "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
+                    "name": "Kullanıcı Kimliği"
+                }
+            },
+            "name": "Kullanıcı programını getir"
+        },
+        "list_guests": {
+            "description": "Nest yapılarınızda yapılandırılmış tüm misafirleri listeler.",
+            "fields": {
+                "config_entry_id": {
+                    "description": "Nest Legacy entegrasyonunun yapılandırma girdisi.",
+                    "name": "Yapılandırma girdisi"
+                }
+            },
+            "name": "Misafirleri listele"
+        },
+        "set_fan_timer": {
+            "description": "Fanı belirli bir süre çalışacak şekilde ayarlar.",
+            "fields": {
+                "duration": {
+                    "description": "Fanın çalışacağı süre.",
+                    "name": "Süre"
+                }
+            },
+            "name": "Fan zamanlayıcısını ayarla"
+        },
+        "set_user_schedule": {
+            "description": "Bir cihazdaki kullanıcı için erişim programını ayarlar.",
+            "fields": {
+                "days_of_week": {
+                    "description": "Erişime izin verilen haftanın günleri.",
+                    "name": "Haftanın günleri"
+                },
+                "device_id": {
+                    "description": "Hedeflenecek kilit cihazı.",
+                    "name": "Kilit"
+                },
+                "duration": {
+                    "description": "Günlük erişim penceresinin uzunluğu.",
+                    "name": "Süre"
+                },
+                "end_timebox": {
+                    "description": "Erişimin sona ereceği tarih ve saat.",
+                    "name": "Bitiş tarihi/saati"
+                },
+                "start_time": {
+                    "description": "Erişimin başlayacağı gün saati.",
+                    "name": "Başlangıç saati"
+                },
+                "start_timebox": {
+                    "description": "Erişimin başlayacağı tarih ve saat.",
+                    "name": "Başlangıç tarihi/saati"
+                },
+                "user_id": {
+                    "description": "Kullanıcı veya misafir kaynak kimliği (ör. `GUEST_1234`).",
+                    "name": "Kullanıcı Kimliği"
+                }
+            },
+            "name": "Kullanıcı programını ayarla"
+        }
+    }
+}
