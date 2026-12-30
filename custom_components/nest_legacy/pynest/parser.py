@@ -819,12 +819,15 @@ class NestParser:
 
         current_temperature = data.get("current_temperature")
 
-        # Check for active remote temperature sensor
+        # An absent selection is not evidence the thermostat uses its backplate.
+        uses_internal_sensor = None
         rcs_settings_key = f"rcs_settings.{device_id}"
         if rcs_settings_key in raw_data:
             rcs_data = raw_data[rcs_settings_key]
             rcs_val = rcs_data.get("value", {}) if "value" in rcs_data else rcs_data
-            active_sensors = rcs_val.get("active_rcs_sensors", [])
+            active_sensors = rcs_val.get("active_rcs_sensors")
+            if active_sensors is not None and len(active_sensors) <= 1:
+                uses_internal_sensor = not active_sensors
             if active_sensors:
                 sensor_key = active_sensors[0]
                 if sensor_key in raw_data:
@@ -875,6 +878,7 @@ class NestParser:
             online=online,
             temperature_scale=temp_scale,
             current_temperature=current_temperature,
+            uses_internal_sensor=uses_internal_sensor,
             backplate_temperature=_round_current_temp(
                 value.get("backplate_temperature")
             ),
@@ -1981,6 +1985,18 @@ class NestParser:
             else:
                 battery_level = _scale_value(battery_voltage, 3.6, 3.9, 0, 100)
 
+        uses_internal_sensor = None
+        rcs: nest_hvac_pb2.RemoteComfortSensingSettingsTrait | None = traits.get(
+            nest_hvac_pb2.RemoteComfortSensingSettingsTrait.DESCRIPTOR.full_name
+        )
+        if rcs:
+            source = rcs.activeRcsSelection.rcsSourceType
+            source_type = nest_hvac_pb2.RemoteComfortSensingSettingsTrait.RcsSourceType
+            if source == source_type.RCS_SOURCE_TYPE_BACKPLATE:
+                uses_internal_sensor = True
+            elif source == source_type.RCS_SOURCE_TYPE_SINGLE_SENSOR:
+                uses_internal_sensor = False
+
         return NestThermostat(
             object_key=key,
             serial_number=serial_number,
@@ -1993,6 +2009,7 @@ class NestParser:
             online=online,
             current_temperature=current_temperature,
             backplate_temperature=backplate_temperature,
+            uses_internal_sensor=uses_internal_sensor,
             target_temperature=target_temperature,
             target_temperature_low=target_temperature_low,
             target_temperature_high=target_temperature_high,

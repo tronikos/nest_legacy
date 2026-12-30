@@ -53,6 +53,7 @@ This integration creates a rich set of entities for your Nest devices based on t
 - **Binary Sensors:** Leaf status (Eco indicator), Filter Replacement Needed.
 - **Switches:** Temperature Lock, Dehumidifier State.
 - **Number:** Dual Fuel Breakpoint, the outdoor temperature below which the alternate heat source is used instead of the heat pump. Only on dual fuel systems.
+- **Select:** Active Temperature Sensor. Choose the built-in sensor (`internal`) or a paired remote by name. The selection follows Nest updates, including changes made in the app. Only available with paired sensors and a known, single source; sensor groups are not supported.
 - **Select:** Dual Fuel Breakpoint Override (None, Always alternate heat, Never alternate heat). Only on dual fuel systems.
 
 ### Nest Temperature Sensor

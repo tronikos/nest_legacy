@@ -62,6 +62,67 @@
     'state': 'medium',
   })
 # ---
+# name: test_entities[select.hallway_hallway_upstairs_active_temperature_sensor-entry]
+  EntityRegistryEntrySnapshot({
+    'aliases': list([
+      None,
+    ]),
+    'area_id': None,
+    'capabilities': dict({
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'internal',
+        'Study Sensor',
+      ]),
+    }),
+    'config_entry_id': <ANY>,
+    'config_subentry_id': None,
+    'device_class': None,
+    'device_id': <DeviceEntry identifiers=[('nest_legacy', '18B430DDDDDD0002')]>,
+    'disabled_by': None,
+    'domain': 'select',
+    'entity_category': None,
+    'entity_id': 'select.hallway_hallway_upstairs_active_temperature_sensor',
+    'has_entity_name': True,
+    'hidden_by': None,
+    'icon': None,
+    'id': <ANY>,
+    'labels': set({
+    }),
+    'name': None,
+    'object_id_base': 'Active temperature sensor',
+    'options': dict({
+    }),
+    'original_device_class': None,
+    'original_icon': 'mdi:thermometer-check',
+    'original_name': 'Active temperature sensor',
+    'platform': 'nest_legacy',
+    'previous_unique_id': None,
+    'suggested_object_id': None,
+    'supported_features': 0,
+    'translation_key': 'active_temperature_sensor',
+    'unique_id': '18B430DDDDDD0002-active_temperature_sensor',
+    'unit_of_measurement': None,
+  })
+# ---
+# name: test_entities[select.hallway_hallway_upstairs_active_temperature_sensor-state]
+  StateSnapshot({
+    'attributes': ReadOnlyDict({
+      <EntityStateAttribute.ATTRIBUTION: 'attribution'>: 'Data provided by Google/Nest',
+      <EntityStateAttribute.FRIENDLY_NAME: 'friendly_name'>: 'Hallway Upstairs Active temperature sensor',
+      <EntityStateAttribute.ICON: 'icon'>: 'mdi:thermometer-check',
+      <SelectEntityCapabilityAttribute.OPTIONS: 'options'>: list([
+        'internal',
+        'Study Sensor',
+      ]),
+    }),
+    'context': <ANY>,
+    'entity_id': 'select.hallway_hallway_upstairs_active_temperature_sensor',
+    'last_changed': <ANY>,
+    'last_reported': <ANY>,
+    'last_updated': <ANY>,
+    'state': 'internal',
+  })
+# ---
 # name: test_entities[select.hallway_hallway_upstairs_dual_fuel_breakpoint_override-entry]
   EntityRegistryEntrySnapshot({
     'aliases': list([

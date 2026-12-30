@@ -557,6 +557,34 @@ async def test_activating_a_sensor_keeps_the_other_rcs_settings(
     ]
 
 
+async def test_restoring_the_internal_sensor(
+    client: NestClient, aioclient_mock: AiohttpClientMocker
+) -> None:
+    """Restore the backplate without changing the cached remote selection."""
+    _mock_trait_updates(aioclient_mock)
+    rcs = _RCS()
+    rcs.associatedRcsSensors.add().deviceId.resourceId = TEMP_SENSOR_KEY
+    rcs.activeRcsSelection.rcsSourceType = (
+        _RCS.RcsSourceType.RCS_SOURCE_TYPE_SINGLE_SENSOR
+    )
+    rcs.activeRcsSelection.activeRcsSensor.resourceId = TEMP_SENSOR_KEY
+    await client.async_set_device_data(
+        _temp_sensor(),
+        {"is_active_sensor": False},
+        current_traits={_RCS.DESCRIPTOR.full_name: rcs},
+    )
+    (update,) = _trait_updates(aioclient_mock)
+    assert update.traitRequest.resourceId == THERMOSTAT_KEY
+    sent = _unpack(update.state, _RCS)
+    assert (
+        sent.activeRcsSelection.rcsSourceType
+        == _RCS.RcsSourceType.RCS_SOURCE_TYPE_BACKPLATE
+    )
+    assert not sent.activeRcsSelection.HasField("activeRcsSensor")
+    assert sent.associatedRcsSensors == rcs.associatedRcsSensors
+    assert rcs.activeRcsSelection.activeRcsSensor.resourceId == TEMP_SENSOR_KEY
+
+
 async def test_deactivating_an_inactive_sensor_sends_nothing(
     client: NestClient, aioclient_mock: AiohttpClientMocker
 ) -> None:
