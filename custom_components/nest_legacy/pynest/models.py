@@ -218,6 +218,8 @@ class NestDoorbell(NestCamera):
     indoor_chime_enabled: bool = False
     doorbell_chime_assist_enabled: bool = False
     has_indoor_chime: bool = False
+    # None: unsupported; zero: supported and inactive; otherwise Unix seconds.
+    quiet_time_ends: int | None = None
 
 
 @dataclass(frozen=True)

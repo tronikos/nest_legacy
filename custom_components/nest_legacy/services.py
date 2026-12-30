@@ -5,6 +5,7 @@ from typing import Any
 from google.protobuf.json_format import MessageToDict
 import probatio
 
+from homeassistant.components.camera import DOMAIN as CAMERA_DOMAIN
 from homeassistant.components.climate import (
     DOMAIN as CLIMATE_DOMAIN,
     ClimateEntityFeature,
@@ -261,6 +262,15 @@ def async_setup_services(hass: HomeAssistant) -> None:
                 probatio.Required("user_id"): cv.string,
             }
         ),
+    )
+
+    service.async_register_platform_entity_service(
+        hass,
+        DOMAIN,
+        "set_quiet_time",
+        entity_domain=CAMERA_DOMAIN,
+        schema={probatio.Required("duration"): cv.time_period},
+        func="async_set_quiet_time",
     )
 
     service.async_register_platform_entity_service(
