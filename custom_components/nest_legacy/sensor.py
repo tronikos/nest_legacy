@@ -29,6 +29,7 @@ from .pynest.enums import ThermostatHvacStage
 from .pynest.models import (
     NestCamera,
     NestDevice,
+    NestDoorbell,
     NestHeatLink,
     NestLock,
     NestProtect,
@@ -49,6 +50,17 @@ class NestSensorEntityDescription(SensorEntityDescription):
 
 
 _DESCRIPTIONS: tuple[NestSensorEntityDescription, ...] = (
+    NestSensorEntityDescription(
+        key="quiet_time_ends",
+        translation_key="quiet_time_ends",
+        value_fn=lambda device: (
+            dt.datetime.fromtimestamp(device.quiet_time_ends, dt.UTC)
+            if device.quiet_time_ends
+            else None
+        ),
+        device_class=SensorDeviceClass.TIMESTAMP,
+        device_types=(NestDoorbell,),
+    ),
     NestSensorEntityDescription(
         key="battery_voltage",
         translation_key="battery_voltage",

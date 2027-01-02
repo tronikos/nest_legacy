@@ -77,6 +77,17 @@ delete_user_schedule:
       example: GUEST_1234
       selector:
         text: null
+set_quiet_time:
+  target:
+    entity:
+      domain: camera
+      integration: nest_legacy
+  fields:
+    duration:
+      required: true
+      example: "00:30:00"
+      selector:
+        duration:
 set_fan_timer:
   target:
     entity:

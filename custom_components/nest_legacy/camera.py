@@ -1,19 +1,21 @@
 """Camera platform for Nest."""
 
+from datetime import timedelta
 from typing import override
 
 from aiohttp import ClientError
 
 from homeassistant.components.camera import Camera, CameraEntityFeature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import NestConfigEntry, NestCoordinator
 from .entity import NestEntity
 from .pynest.exceptions import PynestException
-from .pynest.models import NestCamera as NestCameraModel
+from .pynest.models import NestCamera as NestCameraModel, NestDoorbell
 
 PARALLEL_UPDATES = 0
 
@@ -65,6 +67,26 @@ class NestCameraEntity(NestEntity[NestCameraModel], Camera):
     async def async_turn_off(self) -> None:
         """Turn off camera."""
         await self._set_device_data({"streaming_enabled": False})
+
+    async def async_set_quiet_time(self, duration: timedelta) -> None:
+        """Start or cancel Quiet Time on a supported Nest doorbell."""
+        if (
+            not isinstance(self.device, NestDoorbell)
+            or self.device.quiet_time_ends is None
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="quiet_time_not_supported",
+                translation_placeholders={"entity_id": self.entity_id},
+            )
+
+        if duration.total_seconds() not in (0, 1800, 3600, 5400, 7200, 10800):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="invalid_quiet_time_duration"
+            )
+
+        expires = int((dt_util.utcnow() + duration).timestamp()) if duration else 0
+        await self._set_device_data({"quiet_time_ends": expires})
 
     @override
     async def async_camera_image(

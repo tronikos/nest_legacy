@@ -239,6 +239,9 @@
             "last_manual_test": {
                 "name": "Last manual test"
             },
+            "quiet_time_ends": {
+                "name": "Quiet Time ends"
+            },
             "replace_by": {
                 "name": "Replace by"
             },
@@ -346,11 +349,17 @@
         "integration_not_ready": {
             "message": "Nest Legacy integration not ready."
         },
+        "invalid_quiet_time_duration": {
+            "message": "Choose 30, 60, 90, 120, or 180 minutes, or zero to cancel Quiet Time."
+        },
         "multiple_config_entries": {
             "message": "Multiple Nest Legacy integrations found, please specify config_entry_id."
         },
         "no_config_entry": {
             "message": "No Nest Legacy integration found."
+        },
+        "quiet_time_not_supported": {
+            "message": "{entity_id} does not support Quiet Time."
         },
         "set_data_failed": {
             "message": "Error setting data for Nest device {device_name}."
@@ -443,6 +452,16 @@
                 }
             },
             "name": "Set fan timer"
+        },
+        "set_quiet_time": {
+            "description": "Temporarily silences the doorbell chime and visitor announcements.",
+            "fields": {
+                "duration": {
+                    "description": "Choose 30, 60, 90, 120, or 180 minutes. Set the duration to zero to cancel Quiet Time.",
+                    "name": "Duration"
+                }
+            },
+            "name": "Set Quiet Time"
         },
         "set_user_schedule": {
             "description": "Sets the access schedule for a user on a device.",

@@ -73,6 +73,7 @@ This integration creates a rich set of entities for your Nest devices based on t
 
 - **Camera:** Live streaming entity.
 - **Switches:** Streaming Enabled, Audio Recording, Indoor Chime (Doorbell), Visitor Announcements (Doorbell), Night Vision (IR), Status LED, Video Rotation.
+- **Quiet Time:** Call `nest_legacy.set_quiet_time` on a supported doorbell camera with `duration: "00:30:00"`. Choose 30, 60, 90, 120, or 180 minutes. Use `"00:00:00"` to cancel. The Quiet Time ends sensor reports the expiry from Nest.
 - **Events:** `event` entities that trigger on Motion, Person, Sound, Face Detection, and Doorbell Chime.
 - **Media Browser:** Browse, play, and see thumbnails for historical camera events directly in the Home Assistant Media Browser.
 

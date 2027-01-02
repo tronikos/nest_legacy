@@ -1,5 +1,6 @@
 """Data parsing for the Nest API."""
 
+from contextlib import suppress
 from dataclasses import dataclass
 import datetime as dt
 import logging
@@ -1055,7 +1056,12 @@ class NestParser:
                 pass
 
         if "doorbell" in model.lower():
+            quiet_time_ends = None
+            if (until := props.get("doorbell.quiet_time.enabled_until")) is not None:
+                with suppress(TypeError, ValueError):
+                    quiet_time_ends = int(until)
             return NestDoorbell(
+                quiet_time_ends=quiet_time_ends,
                 object_key=key,
                 serial_number=value["serial_number"],
                 location=self._get_location(value, wheres_map),
@@ -2523,7 +2529,13 @@ class NestParser:
         model = self._parse_protobuf_camera_model(traits, is_doorbell)
 
         if is_doorbell:
+            quiet_time: nest_camera_pb2.QuietTimeSettingsTrait | None = traits.get(
+                nest_camera_pb2.QuietTimeSettingsTrait.DESCRIPTOR.full_name
+            )
             return NestDoorbell(
+                quiet_time_ends=(
+                    quiet_time.quietTimeEnds.seconds if quiet_time is not None else None
+                ),
                 object_key=key,
                 serial_number=serial_number,
                 name=name,

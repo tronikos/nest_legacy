@@ -229,6 +229,7 @@ _OBSERVE_CAMERA_TRAITS = (
     nest_camera_pb2.StreamingProtocolTrait,
     nest_camera_pb2.RecordingToggleTrait,
     nest_camera_pb2.RecordingToggleSettingsTrait,
+    nest_camera_pb2.QuietTimeSettingsTrait,
     nest_camera_pb2.DoorStateTrait,
     nest_camera_pb2.ActivityZoneSettingsTrait,
     nest_camera_pb2.ObservationTriggerSettingsTrait,
@@ -1287,13 +1288,14 @@ class NestClient:
         return headers
 
     async def _async_set_camera_property(
-        self, device: NestCamera, key: str, value: bool
+        self, device: NestCamera, key: str, value: bool | int
     ) -> None:
         """Set properties for a camera via the dropcams API."""
         key_map = {
             "streaming_enabled": "streaming.enabled",
             "audio_enabled": "audio.enabled",
             "indoor_chime_enabled": "doorbell.indoor_chime.enabled",
+            "quiet_time_ends": "doorbell.quiet_time.enabled_until",
             "doorbell_chime_assist_enabled": "doorbell.chime_assist.enabled",
             "irled_enabled": "irled.state",
             "status_led_enabled": "statusled.brightness",
@@ -1352,7 +1354,7 @@ class NestClient:
         self,
         device: NestCamera,
         key: str,
-        value: bool,
+        value: bool | int,
         current_traits: dict[str, Any] | None = None,
     ) -> None:
         """Set properties for a protobuf-enabled Camera."""
@@ -1384,12 +1386,26 @@ class NestClient:
             )
             await self._async_update_trait_state(req)
 
+        elif key == "quiet_time_ends":
+            quiet_time = _get_trait_copy(
+                current_traits, nest_camera_pb2.QuietTimeSettingsTrait
+            )
+            if value:
+                quiet_time.quietTimeEnds.FromSeconds(value)
+            else:
+                quiet_time.ClearField("quietTimeEnds")
+            await self._async_update_trait_state(
+                _build_trait_update_request(
+                    device.object_key, "quiet_time_settings", quiet_time
+                )
+            )
+
         elif key == "indoor_chime_enabled":
             # Set Doorbell Chime
             doorbell_indoor_chime_settings_trait = _get_trait_copy(
                 current_traits, nest_doorbell_pb2.DoorbellIndoorChimeSettingsTrait
             )
-            doorbell_indoor_chime_settings_trait.chimeEnabled = value
+            doorbell_indoor_chime_settings_trait.chimeEnabled = bool(value)
 
             req = _build_trait_update_request(
                 device.object_key,
@@ -1403,7 +1419,7 @@ class NestClient:
             microphone_settings_trait = _get_trait_copy(
                 current_traits, nest_audio_pb2.MicrophoneSettingsTrait
             )
-            microphone_settings_trait.enableMicrophone = value
+            microphone_settings_trait.enableMicrophone = bool(value)
 
             req = _build_trait_update_request(
                 device.object_key,

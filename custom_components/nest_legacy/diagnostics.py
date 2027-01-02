@@ -331,12 +331,18 @@ def _redact_identifiers(data: Any, identifiers: list[str]) -> Any:
     return walk(data)
 
 
+def _device_data(device: NestDevice) -> dict[str, Any]:
+    """Include Quiet Time diagnostics only for devices advertising the trait."""
+    data = dataclasses.asdict(device)
+    if data.get("quiet_time_ends") is None:
+        data.pop("quiet_time_ends", None)
+    return data
+
+
 def _processed_data(coordinator: NestCoordinator) -> dict[str, Any]:
     """Return the coordinator's parsed devices and structures as dicts."""
     return {
-        key: dataclasses.asdict(value)
-        for key, value in coordinator.data.items()
-        if value
+        key: _device_data(value) for key, value in coordinator.data.items() if value
     }
 
 
@@ -421,7 +427,7 @@ async def async_get_device_diagnostics(
             "hw_version": device.hw_version,
             "manufacturer": device.manufacturer,
         },
-        "processed_data": dataclasses.asdict(device_data),
+        "processed_data": _device_data(device_data),
         "raw_data": device_raw_data,
     }
 
