@@ -542,7 +542,24 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
                 await asyncio.sleep(delay)
                 continue
 
-    async def _async_observe_for_updates(self) -> None:  # noqa: C901
+    def _merge_protobuf_updates(self, updates: dict[str, dict[str, Any]]) -> None:
+        """Deep merge protobuf trait updates into raw_data."""
+        for resource_id, traits in updates.items():
+            resource_data = self._raw_data.setdefault(resource_id, {})
+            for trait_label, trait_data in traits.items():
+                if _LOGGER.isEnabledFor(logging.DEBUG):
+                    old_trait_data = resource_data.get(trait_label)
+                    if old_trait_data != trait_data:
+                        _LOGGER.debug(
+                            "Protobuf change for %s/%s: %s -> %s",
+                            resource_id,
+                            trait_label,
+                            old_trait_data,
+                            trait_data,
+                        )
+                resource_data[trait_label] = trait_data
+
+    async def _async_observe_for_updates(self) -> None:
         """Listen for protobuf data updates from the Nest API."""
         failures = 0
         force_reauth = False
@@ -569,24 +586,7 @@ class NestCoordinator(DataUpdateCoordinator[dict[str, NestDevice]]):
                         _LOGGER.info("Nest Protobuf stream connection restored")
                         self._observer_unavailable_logged = False
 
-                    # Deep merge protobuf updates into raw_data
-                    for resource_id, traits in updates.items():
-                        if resource_id not in self._raw_data:
-                            self._raw_data[resource_id] = {}
-                        for trait_label, trait_data in traits.items():
-                            if _LOGGER.isEnabledFor(logging.DEBUG):
-                                old_trait_data = self._raw_data[resource_id].get(
-                                    trait_label
-                                )
-                                if old_trait_data != trait_data:
-                                    _LOGGER.debug(
-                                        "Protobuf change for %s/%s: %s -> %s",
-                                        resource_id,
-                                        trait_label,
-                                        old_trait_data,
-                                        trait_data,
-                                    )
-                            self._raw_data[resource_id][trait_label] = trait_data
+                    self._merge_protobuf_updates(updates)
 
                     parsed_data = self.parser.parse_all(self._raw_data)
                     new_devices = {

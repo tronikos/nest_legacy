@@ -1,0 +1,11 @@
+# Lint requirements for the Nest Legacy custom integration.
+-r requirements_test.txt
+
+# Linting, matching .pre-commit-config.yaml
+mypy==2.5.0
+prek==0.6.2
+pylint==4.2.1
+pylint-per-file-ignores==4.0.0
+# Home Assistant's pylint plugins are not published to PyPI; install them from
+# the Home Assistant core release matching pytest-homeassistant.
+pylint-home-assistant @ git+https://github.com/home-assistant/core.git@2026.12.4#subdirectory=packages/pylint-home-assistant

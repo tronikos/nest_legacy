@@ -1,9 +1,9 @@
-# Test and lint requirements for the Nest Legacy custom integration.
+# Test requirements for the Nest Legacy custom integration.
 #
 # pytest-homeassistant pins Home Assistant and the pytest plugins core itself
 # uses, so a single pin keeps this repository in step with core's test harness.
 pytest-cov==7.1.0
-pytest-homeassistant==2026.12.3
+pytest-homeassistant==2026.12.4
 
 # Runtime requirements of the integration (see custom_components/nest_legacy/manifest.json)
 bidict>=0.23.1
@@ -13,11 +13,3 @@ protobuf>=6.31.1
 # Requirements of the Home Assistant integrations this one depends on
 PyTurboJPEG==2.6.1
 ha-ffmpeg==3.2.2
-
-# Linting, matching .pre-commit-config.yaml
-mypy==2.5.0
-prek==0.6.2
-pylint==4.2.1
-pylint-per-file-ignores==4.0.0
-# Home Assistant's pylint plugins are not published to PyPI; install them from core.
-pylint-homeassistant @ git+https://github.com/home-assistant/core.git@dev#subdirectory=packages/pylint-homeassistant

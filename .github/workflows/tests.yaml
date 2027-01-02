@@ -26,7 +26,7 @@ jobs:
         run: |
           python -m venv .venv-test
           .venv-test/bin/pip install --upgrade pip
-          .venv-test/bin/pip install -r requirements_test.txt
+          .venv-test/bin/pip install -r requirements_lint.txt
       - name: Run pre-commit
         run: .venv-test/bin/prek run --all-files --show-diff-on-failure
 
