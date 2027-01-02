@@ -146,6 +146,7 @@
         'target_temperature_low': None,
         'temperature_lock': False,
         'temperature_scale': 'F',
+        'uses_internal_sensor': True,
       }),
       '**REDACTED_13**': dict({
         'battery_health_state': 0,
@@ -678,6 +679,7 @@
       'target_temperature_low': None,
       'temperature_lock': False,
       'temperature_scale': 'F',
+      'uses_internal_sensor': True,
     }),
     'raw_data': dict({
       'backplate_temperature': dict({

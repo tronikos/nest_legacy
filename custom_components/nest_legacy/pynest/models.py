@@ -122,6 +122,8 @@ class NestThermostat(NestDevice):
     temperature_scale: TemperatureScale | None = None
     current_temperature: float | None = None
     backplate_temperature: float | None = None
+    # True for the backplate, False for a single remote, None if unknown or grouped.
+    uses_internal_sensor: bool | None = None
     target_temperature: float | None = None
     target_temperature_low: float | None = None
     target_temperature_high: float | None = None

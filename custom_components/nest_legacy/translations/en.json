@@ -155,6 +155,12 @@
             }
         },
         "select": {
+            "active_temperature_sensor": {
+                "name": "Active temperature sensor",
+                "state": {
+                    "internal": "Built-in sensor"
+                }
+            },
             "dual_fuel_breakpoint_override": {
                 "name": "Dual fuel breakpoint override",
                 "state": {
